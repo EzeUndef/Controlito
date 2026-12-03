@@ -44,6 +44,16 @@ class TransactionsView(ctk.CTkFrame):
         )
         btn_new.pack(side="right", padx=5)
 
+        btn_carryover = ctk.CTkButton(
+            header_frame,
+            text="📥 Cargar Sobrante Mes Ant.",
+            fg_color=COLOR_PRIMARY,
+            hover_color=COLOR_PRIMARY_HOVER,
+            font=FONT_BODY_BOLD,
+            command=self.open_carryover_dialog
+        )
+        btn_carryover.pack(side="right", padx=5)
+
         # Financial Summary Cards
         summary_cards_frame = ctk.CTkFrame(self, fg_color="transparent")
         summary_cards_frame.pack(fill="x", padx=20, pady=(0, 10))
@@ -460,3 +470,199 @@ class TransactionsView(ctk.CTkFrame):
 
         btn_save = ctk.CTkButton(dialog, text="Guardar Movimiento", fg_color=COLOR_SUCCESS, hover_color="#059669", font=FONT_BODY_BOLD, command=save)
         btn_save.pack(pady=10)
+
+    def open_carryover_dialog(self):
+        """Dialog to carry over leftover balance (lo que quedó del mes pasado) into a new month."""
+        curr = ThemeManager.get_current_theme()
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Cargar Sobrante del Mes Pasado")
+        dialog.geometry("490x560")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=curr["bg_main"])
+        dialog.protocol("WM_DELETE_WINDOW", lambda v=dialog: [v.grab_release(), v.destroy()])
+
+        dialog.update_idletasks()
+        try:
+            x = self.winfo_rootx() + (self.winfo_width() // 2) - 245
+            y = self.winfo_rooty() + (self.winfo_height() // 2) - 280
+            dialog.geometry(f"+{max(10, x)}+{max(10, y)}")
+        except Exception:
+            pass
+
+        ctk.CTkLabel(
+            dialog,
+            text="📥 Traer Sobrante del Mes Anterior",
+            font=FONT_HEADER,
+            text_color=curr["text_main"]
+        ).pack(pady=(16, 4))
+
+        ctk.CTkLabel(
+            dialog,
+            text="Calcula automáticamente lo que quedó de un mes anterior y cárgalo como saldo inicial en un nuevo mes.",
+            font=FONT_SMALL,
+            text_color=curr["text_muted"],
+            wraplength=440,
+            justify="center"
+        ).pack(pady=(0, 12))
+
+        form = ctk.CTkFrame(dialog, fg_color="transparent")
+        form.pack(fill="both", expand=True, padx=24, pady=0)
+
+        # Determine smart defaults based on current filters or today
+        today = date.today()
+        f_year = self.cb_year.get()
+        f_month = self.cb_month.get()
+        target_year = int(f_year) if f_year != "Todos" else today.year
+        target_month = mes_numero(f_month) if f_month != "Todos" else today.month
+
+        prev_info = self.db.get_previous_month_balance(target_year, target_month)
+        init_orig_year = prev_info["anio"]
+        init_orig_month = prev_info["mes"]
+
+        # --- Origen Card ---
+        orig_card = ctk.CTkFrame(form, fg_color=curr["bg_card"], corner_radius=10, border_width=1, border_color=curr["border"])
+        orig_card.pack(fill="x", pady=(0, 12))
+
+        ctk.CTkLabel(orig_card, text="1. Mes Origen (de donde se toma el sobrante):", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=14, pady=(10, 6))
+
+        orig_sel_row = ctk.CTkFrame(orig_card, fg_color="transparent")
+        orig_sel_row.pack(fill="x", padx=14, pady=(0, 8))
+
+        years_list = sorted(set([str(y) for y in self.db.get_available_years()] + [str(today.year), str(init_orig_year)]))
+        cb_orig_year = ctk.CTkComboBox(orig_sel_row, values=years_list, width=100)
+        cb_orig_year.set(str(init_orig_year))
+        cb_orig_year.pack(side="left", padx=(0, 8))
+
+        months_list = [mes_nombre(i) for i in range(1, 13)]
+        cb_orig_month = ctk.CTkComboBox(orig_sel_row, values=months_list, width=140)
+        cb_orig_month.set(mes_nombre(init_orig_month))
+        cb_orig_month.pack(side="left")
+
+        lbl_orig_stats = ctk.CTkLabel(orig_card, text="", font=FONT_SMALL, text_color=curr["text_muted"], justify="left")
+        lbl_orig_stats.pack(anchor="w", padx=14, pady=(0, 4))
+
+        lbl_orig_balance = ctk.CTkLabel(orig_card, text="", font=FONT_BODY_BOLD, text_color=curr["success"])
+        lbl_orig_balance.pack(anchor="w", padx=14, pady=(0, 10))
+
+        # --- Destino Fields ---
+        ctk.CTkLabel(form, text="2. Datos para cargar en el Nuevo Mes:", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", pady=(2, 6))
+
+        ctk.CTkLabel(form, text="Fecha de registro (AAAA-MM-DD):", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w")
+        ent_fecha = ctk.CTkEntry(form, font=FONT_BODY)
+        ent_fecha.pack(fill="x", pady=(2, 8))
+        ent_fecha.insert(0, f"{target_year:04d}-{target_month:02d}-01")
+
+        ctk.CTkLabel(form, text="Categoría:", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w")
+        cats = self.db.get_available_categories() or ["Ahorro & Sobrante", "Sueldo & Honorarios"]
+        cb_cat = ctk.CTkComboBox(form, values=cats, font=FONT_BODY)
+        cb_cat.pack(fill="x", pady=(2, 8))
+        if "Ahorro & Sobrante" in cats:
+            cb_cat.set("Ahorro & Sobrante")
+        else:
+            cb_cat.set(cats[0])
+
+        ctk.CTkLabel(form, text="Descripción:", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w")
+        ent_desc = ctk.CTkEntry(form, font=FONT_BODY)
+        ent_desc.pack(fill="x", pady=(2, 8))
+
+        ctk.CTkLabel(form, text="Monto a cargar como Ingreso ($):", font=FONT_SMALL, text_color=curr["success"]).pack(anchor="w")
+        ent_monto = ctk.CTkEntry(form, font=FONT_BODY)
+        ent_monto.pack(fill="x", pady=(2, 10))
+
+        def refresh_source_summary(_=None):
+            try:
+                oy = int(cb_orig_year.get())
+                om = mes_numero(cb_orig_month.get()) or 1
+            except ValueError:
+                return
+
+            s = self.db.get_monthly_summary(oy, om)
+            bal = s["balance"]
+            lbl_orig_stats.configure(
+                text=f"Ingresos: {format_currency(s['ingreso'])}   |   Gastos: {format_currency(s['gasto'])}"
+            )
+            if bal > 0:
+                lbl_orig_balance.configure(
+                    text=f"✅ Quedó disponible: {format_currency(bal)}",
+                    text_color=curr["success"]
+                )
+            elif bal == 0:
+                lbl_orig_balance.configure(
+                    text="ℹ️ No hay saldo sobrante ($ 0) en este mes.",
+                    text_color=curr["text_muted"]
+                )
+            else:
+                lbl_orig_balance.configure(
+                    text=f"⚠️ Déficit en ese mes: {format_currency(bal)} (sin sobrante positivo).",
+                    text_color=curr["danger"]
+                )
+
+            ent_desc.delete(0, "end")
+            ent_desc.insert(0, f"Sobrante mes pasado ({mes_nombre(om)} {oy})")
+
+            ent_monto.delete(0, "end")
+            ent_monto.insert(0, f"{max(0.0, bal):.2f}")
+
+        cb_orig_year.configure(command=refresh_source_summary)
+        cb_orig_month.configure(command=refresh_source_summary)
+        refresh_source_summary()
+
+        def save_carryover():
+            fecha_str = ent_fecha.get().strip()
+            cat_str = cb_cat.get().strip() or "Ahorro & Sobrante"
+            desc_str = ent_desc.get().strip() or "Sobrante mes pasado"
+
+            try:
+                dt = datetime.strptime(fecha_str, "%Y-%m-%d").date()
+            except ValueError:
+                messagebox.showerror("Error", "Formato de fecha inválido. Utiliza AAAA-MM-DD.")
+                return
+
+            try:
+                monto = float(ent_monto.get().strip().replace("$", "").replace(",", "") or 0)
+                if monto <= 0:
+                    messagebox.showwarning("Atención", "El monto a cargar debe ser mayor a $ 0.")
+                    return
+            except ValueError:
+                messagebox.showerror("Error", "El monto debe ser un número válido.")
+                return
+
+            # Duplicate safeguard for the target month
+            existing = self.db.conn.execute(
+                """SELECT id, descripcion, ingreso FROM transactions
+                   WHERE anio=? AND mes=? AND ingreso > 0
+                     AND (lower(descripcion) LIKE '%sobrante%' OR lower(descripcion) LIKE '%sobro%' OR categoria='Ahorro & Sobrante')""",
+                (dt.year, dt.month)
+            ).fetchall()
+            if existing:
+                if not messagebox.askyesno(
+                    "Posible Duplicado",
+                    f"Ya existe un registro de sobrante en {mes_nombre(dt.month)} {dt.year} "
+                    f"('{existing[0]['descripcion']}' por {format_currency(existing[0]['ingreso'])}).\n\n"
+                    "¿Deseas cargar este nuevo sobrante de todas formas?"
+                ):
+                    return
+
+            self.db.add_transaction(dt, cat_str, desc_str, ingreso=monto, gasto=0.0)
+            dialog.destroy()
+            self.load_filters(keep_current=True)
+            self.load_transactions()
+            if self.on_data_changed:
+                self.on_data_changed()
+
+            messagebox.showinfo(
+                "Sobrante Cargado",
+                f"Se cargó exitosamente {format_currency(monto)} en {mes_nombre(dt.month)} {dt.year}."
+            )
+
+        ctk.CTkButton(
+            dialog,
+            text="📥 Cargar Sobrante al Mes Seleccionado",
+            fg_color=curr["success"],
+            hover_color="#059669",
+            font=FONT_BODY_BOLD,
+            height=38,
+            command=save_carryover
+        ).pack(pady=(6, 16))

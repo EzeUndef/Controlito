@@ -127,14 +127,14 @@ class SimpleChatView(ctk.CTkFrame):
 
     def post_welcome_message(self):
         welcome_text = (
-            "👋 **¡Hola! Bienvenido al Modo Simple de Controlito.**\n\n"
+            "👋 ¡Hola! Bienvenido al Modo Simple de Controlito.\n\n"
             "Aquí puedes preguntarme cualquier duda sobre tus gastos, ingresos, tarjetas o servicios sin marearte con tablas ni números.\n\n"
-            "👉 *Prueba preguntarme cosas como:* \n"
-            "• *'¿Cuánta plata tengo ahora?'*\n"
-            "• *'¿Cuánto gasté en noviembre?'*\n"
-            "• *'¿Por qué gasté más en TC que el mes pasado?'*\n"
-            "• *'¿Qué día gasté plata en comprar zapatillas?'*\n"
-            "• *'Dame oportunidades de mejora y ahorro'*"
+            "👉 Prueba preguntarme cosas como:\n"
+            "• '¿Cuánta plata tengo ahora?'\n"
+            "• '¿Cuánto gasté en noviembre?'\n"
+            "• '¿Por qué gasté más en TC que el mes pasado?'\n"
+            "• '¿Qué día gasté en comprar zapatillas?'\n"
+            "• 'Dame oportunidades de mejora y ahorro'"
         )
         self.add_chat_bubble(welcome_text, is_user=False)
 

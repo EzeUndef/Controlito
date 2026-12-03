@@ -230,6 +230,20 @@ class DatabaseManager:
     }
 
     # === TRANSACTIONS ===
+    def ensure_category_exists(self, nombre, tipo="ambos", grupo="General", color="#3b82f6"):
+        """Ensures a category name is registered in the categories table."""
+        clean = str(nombre).strip()[:100]
+        if not clean or clean.lower() == "sin categoría":
+            return
+        existing = self.conn.execute(
+            "SELECT id FROM categories WHERE lower(nombre)=lower(?)", (clean,)
+        ).fetchone()
+        if not existing:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO categories (nombre, tipo, grupo, color) VALUES (?,?,?,?)",
+                (clean, tipo, grupo, color)
+            )
+
     def add_transaction(self, fecha, categoria, descripcion, ingreso=0, gasto=0, auto_commit=True):
         if isinstance(fecha, str):
             fecha = datetime.strptime(str(fecha)[:10], "%Y-%m-%d").date()
@@ -241,6 +255,7 @@ class DatabaseManager:
         ingreso = max(0.0, float(ingreso)) if ingreso else 0.0
         gasto = max(0.0, float(gasto)) if gasto else 0.0
 
+        self.ensure_category_exists(categoria)
         cursor = self.conn.cursor()
         cursor.execute(
             "INSERT INTO transactions (fecha, categoria, descripcion, ingreso, gasto, mes, anio) VALUES (?,?,?,?,?,?,?)",
@@ -288,6 +303,7 @@ class DatabaseManager:
         gasto = max(0.0, float(gasto)) if gasto else 0.0
         tid = int(tid)
 
+        self.ensure_category_exists(categoria)
         self.conn.execute(
             "UPDATE transactions SET fecha=?, categoria=?, descripcion=?, ingreso=?, gasto=?, mes=?, anio=? WHERE id=?",
             (str(dt), categoria, descripcion, ingreso, gasto, dt.month, dt.year, tid)
@@ -341,12 +357,29 @@ class DatabaseManager:
             params.extend([f"%{search}%", f"%{search}%"])
         return self.conn.execute(query, params).fetchone()[0]
 
-    def get_monthly_summary(self, anio, mes):
-        row = self.conn.execute(
-            "SELECT COALESCE(SUM(ingreso),0) as total_ingreso, COALESCE(SUM(gasto),0) as total_gasto FROM transactions WHERE anio=? AND mes=?",
-            (anio, mes)
-        ).fetchone()
+    def get_monthly_summary(self, anio, mes, categoria=None):
+        query = "SELECT COALESCE(SUM(ingreso),0) as total_ingreso, COALESCE(SUM(gasto),0) as total_gasto FROM transactions WHERE anio=? AND mes=?"
+        params = [anio, mes]
+        if categoria and categoria != "Todas":
+            query += " AND categoria=?"
+            params.append(categoria)
+        row = self.conn.execute(query, params).fetchone()
         return {"ingreso": row[0], "gasto": row[1], "balance": row[0] - row[1]}
+
+    def get_previous_month_balance(self, target_anio, target_mes):
+        """Returns the summary (ingreso, gasto, balance) of the month immediately preceding target_anio/target_mes."""
+        if target_mes == 1:
+            prev_mes, prev_anio = 12, target_anio - 1
+        else:
+            prev_mes, prev_anio = target_mes - 1, target_anio
+        summary = self.get_monthly_summary(prev_anio, prev_mes)
+        return {
+            "anio": prev_anio,
+            "mes": prev_mes,
+            "ingreso": summary["ingreso"],
+            "gasto": summary["gasto"],
+            "balance": summary["balance"]
+        }
 
     def get_filtered_summary(self, anio=None, mes=None, categoria=None, search=None):
         query = "SELECT COALESCE(SUM(ingreso),0) as total_ingreso, COALESCE(SUM(gasto),0) as total_gasto FROM transactions WHERE 1=1"
@@ -379,11 +412,14 @@ class DatabaseManager:
             return {"anio": row[0], "mes": row[1], "saldo": row[2]}
         return {"anio": datetime.now().year, "mes": datetime.now().month, "saldo": 0.0}
 
-    def get_yearly_summary(self, anio):
-        rows = self.conn.execute(
-            "SELECT mes, COALESCE(SUM(ingreso),0) as total_ingreso, COALESCE(SUM(gasto),0) as total_gasto FROM transactions WHERE anio=? GROUP BY mes ORDER BY mes",
-            (anio,)
-        ).fetchall()
+    def get_yearly_summary(self, anio, categoria=None):
+        query = "SELECT mes, COALESCE(SUM(ingreso),0) as total_ingreso, COALESCE(SUM(gasto),0) as total_gasto FROM transactions WHERE anio=?"
+        params = [anio]
+        if categoria and categoria != "Todas":
+            query += " AND categoria=?"
+            params.append(categoria)
+        query += " GROUP BY mes ORDER BY mes"
+        rows = self.conn.execute(query, params).fetchall()
         return [{"mes": r[0], "ingreso": r[1], "gasto": r[2], "balance": r[1] - r[2]} for r in rows]
 
     def get_category_summary(self, anio=None, mes=None):
@@ -399,12 +435,57 @@ class DatabaseManager:
         rows = self.conn.execute(query, params).fetchall()
         return [{"categoria": r[0], "ingreso": r[1], "gasto": r[2]} for r in rows]
 
+    def get_all_categories_period_summary(self, anio=None, mes=None):
+        """Returns ALL registered categories (even with $0 in the period) plus any extra categories found in transactions."""
+        rows = self.conn.execute("""
+            SELECT c.nombre AS categoria,
+                   COALESCE(c.grupo, 'General') AS grupo,
+                   COALESCE(c.tipo, 'ambos') AS tipo,
+                   COALESCE(c.color, '#3b82f6') AS color,
+                   COUNT(t.id) AS trans_count,
+                   COALESCE(SUM(t.ingreso), 0) AS ingreso,
+                   COALESCE(SUM(t.gasto), 0) AS gasto
+            FROM categories c
+            LEFT JOIN transactions t
+              ON c.nombre = t.categoria
+             AND (? IS NULL OR t.anio = ?)
+             AND (? IS NULL OR t.mes = ?)
+            GROUP BY c.id
+            ORDER BY gasto DESC, ingreso DESC, c.nombre COLLATE NOCASE ASC
+        """, (anio, anio, mes, mes)).fetchall()
+
+        result = [dict(r) for r in rows]
+        known = {r["categoria"].lower() for r in result}
+
+        # Include any categories present in period transactions that might not be in categories table
+        extra_query = """
+            SELECT categoria, 'General' AS grupo, 'ambos' AS tipo, '#94a3b8' AS color,
+                   COUNT(id) AS trans_count,
+                   COALESCE(SUM(ingreso), 0) AS ingreso,
+                   COALESCE(SUM(gasto), 0) AS gasto
+            FROM transactions
+            WHERE (? IS NULL OR anio = ?) AND (? IS NULL OR mes = ?)
+            GROUP BY categoria
+        """
+        for r in self.conn.execute(extra_query, (anio, anio, mes, mes)).fetchall():
+            if r["categoria"] and r["categoria"].lower() not in known:
+                result.append(dict(r))
+
+        result.sort(key=lambda x: (-x["gasto"], -x["ingreso"], x["categoria"].lower()))
+        return result
+
     def get_available_years(self):
         rows = self.conn.execute("SELECT DISTINCT anio FROM transactions ORDER BY anio").fetchall()
         return [r[0] for r in rows]
 
     def get_available_categories(self):
-        rows = self.conn.execute("SELECT DISTINCT categoria FROM transactions ORDER BY categoria").fetchall()
+        """Returns all unique categories from BOTH the categories CRUD table and transactions history."""
+        rows = self.conn.execute("""
+            SELECT nombre FROM categories WHERE nombre IS NOT NULL AND TRIM(nombre) != ''
+            UNION
+            SELECT DISTINCT categoria AS nombre FROM transactions WHERE categoria IS NOT NULL AND TRIM(categoria) != ''
+            ORDER BY nombre COLLATE NOCASE
+        """).fetchall()
         return [r[0] for r in rows]
 
     def get_balance_evolution(self, anio=None):
