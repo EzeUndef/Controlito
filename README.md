@@ -14,7 +14,7 @@
 No necesitas tener Python instalado ni saber de programación. Puedes descargar e instalar Controlito como cualquier programa estándar de Windows:
 
 1. **Descarga el instalador oficial**:
-   👉 Ve a **[GitHub Releases (Última Versión)](https://github.com/EzeUndef/Controlito/releases/latest)** y descarga el archivo `Controlito_Setup_v1.2.0.exe`.
+   👉 Ve a **[GitHub Releases (Última Versión)](https://github.com/EzeUndef/Controlito/releases/latest)** y descarga el archivo `Controlito_Setup_v1.2.1.exe`.
 2. **Ejecuta el Setup**: Haz doble clic en el instalador y sigue el asistente paso a paso.
 3. El instalador creará automáticamente:
    - Acceso directo en tu **Escritorio**.
@@ -111,13 +111,13 @@ python -m PyInstaller --noconfirm --onedir --windowed --icon "assets/icon.ico" -
 # Paso 2: Crear el instalador .exe con Inno Setup
 Compilar_Instalador.bat
 ```
-El archivo resultante será `dist_installer\Controlito_Setup_v1.2.0.exe`.
+El archivo resultante será `dist_installer\Controlito_Setup_v1.2.1.exe`.
 
 ### 5. Generar una Release en GitHub con el instalador adjunto
 Para publicar una nueva versión en GitHub con el archivo instalador disponible para todo el mundo:
 ```powershell
-# Usando GitHub CLI (gh):
-gh release create v1.2.0 --title "Controlito v1.2.0 - Edición Empresarial" --notes "Lanzamiento oficial de Controlito v1.2.0 con instalador para Windows." dist_installer/Controlito_Setup_v1.2.0.exe
+# Usando el script incluido:
+Publicar_Release.bat
 ```
 
 ---

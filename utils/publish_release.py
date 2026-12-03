@@ -31,33 +31,32 @@ def get_github_token():
     return None
 
 
-def publish_release(tag="v1.2.0", title="Controlito v1.2.0 - Edición Empresarial", notes=None):
+def publish_release(tag="v1.2.1", title="Controlito v1.2.1 - Edición Empresarial", notes=None):
     token = get_github_token()
     if not token:
         print("ERROR: No se encontró token de GitHub. Asegúrate de tener credenciales configuradas en Git.")
         sys.exit(1)
 
     repo = "EzeUndef/Controlito"
-    installer_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "dist_installer", "Controlito_Setup_v1.2.0.exe")
+    asset_name = f"Controlito_Setup_{tag}.exe"
+    installer_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "dist_installer", asset_name)
     if not os.path.isfile(installer_path):
         print(f"ERROR: No se encontró el instalador en {installer_path}")
         sys.exit(1)
 
     file_size_mb = os.path.getsize(installer_path) / (1024 * 1024)
-    print(f"Instalador listo: Controlito_Setup_v1.2.0.exe ({file_size_mb:.2f} MB)")
+    print(f"Instalador listo: {asset_name} ({file_size_mb:.2f} MB)")
 
     if not notes:
         notes = (
-            "## 🏦 Controlito v1.2.0 — Edición Empresarial\n\n"
+            f"## 🏦 Controlito {tag} — Edición Empresarial\n\n"
             "### 🚀 Novedades y Mejoras:\n"
-            "- **Panel de Configuración Restaurado**: Nueva vista dedicada con selector de temas corporativos, cotización del dólar preferida, normalización de categorías y gestión de datos locales.\n"
-            "- **Tipografía Empresarial**: Migración completa a **Segoe UI** y **Segoe UI Semibold** (Windows Fluent Enterprise Design).\n"
-            "- **Temas Corporativos Ejecutivos**: `💼 Corporate Slate`, `🏛️ Executive Charcoal`, `🌊 Midnight Navy`, `🌲 Nordic Enterprise`, `💎 Obsidian Tech`, `☕ Warm Executive`, `❄️ Arctic Corporate`, `🏢 Office Steel`.\n"
-            "- **Tablas Financieras Rediseñadas**: Encabezados claros, padding corporativo y formato de filas alternadas.\n"
-            "- **División de Servicios Adaptable**: Cada mes calcula su cuota por persona de forma personalizada.\n"
-            "- **100% Offline y Local**: Sin servidores externos ni telemetría.\n\n"
+            "- **Categorías conectadas al Dashboard**: Las categorías nuevas (como Educación) se sincronizan al instante con Dashboard, Movimientos y Presupuesto.\n"
+            "- **Dashboard interactivo por Categoría**: Filtro por categoría, desglose completo de todas las categorías registradas y carga rápida de movimientos.\n"
+            "- **Agente Financiero (Modo Simple) corregido**: Reconocimiento tolerante a tildes, comparativas precisas de Tarjetas de Crédito (TC) y categorías, suma exacta de ahorros USD y formato limpio.\n"
+            "- **Sobrante del Mes Anterior en Movimientos**: Nuevo botón `📥 Cargar Sobrante Mes Ant.` para arrastrar lo que quedó de cualquier mes previo hacia un nuevo mes.\n\n"
             "### 📥 Instalación:\n"
-            "Descarga el archivo adjunto `Controlito_Setup_v1.2.0.exe` y ejecútalo para instalar en Windows 10/11."
+            f"Descarga el archivo adjunto `{asset_name}` y ejecútalo para instalar o actualizar en Windows 10/11."
         )
 
     headers = {
@@ -102,12 +101,12 @@ def publish_release(tag="v1.2.0", title="Controlito v1.2.0 - Edición Empresaria
 
     release_id = release_data["id"]
     upload_url_template = release_data["upload_url"]
-    upload_url = upload_url_template.split("{")[0] + "?name=Controlito_Setup_v1.2.0.exe"
+    upload_url = upload_url_template.split("{")[0] + f"?name={asset_name}"
 
     # Step 2: Check if asset already uploaded and delete if so
     if "assets" in release_data and release_data["assets"]:
         for asset in release_data["assets"]:
-            if asset["name"] == "Controlito_Setup_v1.2.0.exe":
+            if asset["name"] == asset_name:
                 print(f"Eliminando versión anterior del asset (ID: {asset['id']})...")
                 del_req = urllib.request.Request(asset["url"], headers=headers, method="DELETE")
                 urllib.request.urlopen(del_req)
