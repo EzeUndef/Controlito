@@ -4,7 +4,7 @@ import urllib.request
 import urllib.error
 import webbrowser
 
-CURRENT_VERSION = "1.2.3"
+CURRENT_VERSION = "1.3.0"
 GITHUB_REPO = "EzeUndef/Controlito"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

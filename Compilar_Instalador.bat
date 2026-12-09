@@ -27,7 +27,7 @@ if %ERRORLEVEL% equ 0 (
     echo.
     echo ========================================================
     echo  INSTALADOR GENERADO CON EXITO EN:
-    echo  dist_installer\Controlito_Setup_v1.2.3.exe
+    echo  dist_installer\Controlito_Setup_v1.3.0.exe
     echo ========================================================
 ) else (
     echo.

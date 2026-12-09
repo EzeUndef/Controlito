@@ -31,7 +31,7 @@ def get_github_token():
     return None
 
 
-def publish_release(tag="v1.2.3", title="Controlito v1.2.3 - Edición Empresarial", notes=None):
+def publish_release(tag="v1.3.0", title="Controlito v1.3.0 - Edición Ollama Local", notes=None):
     token = get_github_token()
     if not token:
         print("ERROR: No se encontró token de GitHub. Asegúrate de tener credenciales configuradas en Git.")
@@ -51,7 +51,7 @@ def publish_release(tag="v1.2.3", title="Controlito v1.2.3 - Edición Empresaria
         notes = (
             f"## 🏦 Controlito {tag} — Edición Empresarial\n\n"
             "### 🚀 Novedades y Mejoras:\n"
-            "- **Asistente con IA Gratuita (Google Gemini y Groq)**: Conecta tu API Key 100% gratuita de Google AI Studio (Gemini) o Groq Cloud (sin tarjeta de crédito) para analizar tus finanzas reales, o abre **Gemini Web** con tu resumen financiero ya copiado.\n"
+            "- **Asistente IA 100% Local con Ollama**: Se quitó ChatGPT/nube. Ahora integra **Ollama** directamente en tu PC con instalador automático en 1 clic, descarga integrada de modelos locales (`llama3.2:3b`, `qwen2.5:3b`) y privacidad total offline.\n"
             "- **Volcar Sobrante al Mes Siguiente + Auto-Descuento**: Pasa el sobrante de cualquier mes al mes siguiente con sincronización automática. Si cargás o editás un gasto en el mes origen (ej: -$20.000), el sobrante volcado en el mes siguiente se descuenta y actualiza automáticamente.\n"
             "- **UI del Asistente mejorada**: Botones rápidos en grilla 2x3 sin recorte lateral y respuestas limpias.\n\n"
             "### 📥 Instalación:\n"

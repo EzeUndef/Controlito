@@ -1,12 +1,13 @@
-"""Simple Mode view: Natural language conversational chat with Free AI (Google Gemini & Groq)."""
+"""Simple Mode view: Natural language conversational chat powered 100% locally by Ollama."""
 import re
 import threading
-import webbrowser
 import customtkinter as ctk
 from tkinter import messagebox
 from utils.chat_engine import FinancialChatEngine
-from utils.ai_client import (
-    PROVIDERS, validate_ai_key, ask_free_ai, build_web_prompt
+from utils.ollama_client import (
+    RECOMMENDED_MODELS, is_ollama_installed, is_ollama_running,
+    start_ollama_server, list_installed_models, install_ollama_windows,
+    pull_model, ask_ollama
 )
 from ui.theme import (
     ThemeManager, COLOR_PRIMARY, COLOR_PRIMARY_HOVER, COLOR_SUCCESS, COLOR_DANGER,
@@ -32,11 +33,12 @@ class SimpleChatView(ctk.CTkFrame):
         self.on_theme_change = on_theme_change
         self.engine = FinancialChatEngine(db)
         self.chat_history = []
-        self.last_user_query = ""
         self._is_busy = False
+        self._ollama_ready = False
+        self._active_model = None
 
         self.build_ui()
-        self._refresh_ai_status()
+        self.after(150, self._check_ollama_background)
         self.after(200, self.post_welcome_message)
 
     def build_ui(self):
@@ -51,7 +53,7 @@ class SimpleChatView(ctk.CTkFrame):
 
         lbl_title = ctk.CTkLabel(
             title_box,
-            text="💬 Modo Simple — Asistente Financiero",
+            text="💬 Modo Simple — Asistente Financiero Local",
             font=FONT_TITLE,
             text_color=curr["text_main"]
         )
@@ -59,7 +61,7 @@ class SimpleChatView(ctk.CTkFrame):
 
         lbl_sub = ctk.CTkLabel(
             title_box,
-            text="Consulta tus finanzas en lenguaje natural. Conecta IA Gratuita (Gemini / Groq) o usa el motor local.",
+            text="Consulta tus finanzas en lenguaje natural con Ollama (100% local en tu PC, sin nube ni claves pagas).",
             font=FONT_SMALL,
             text_color=curr["text_muted"]
         )
@@ -81,27 +83,15 @@ class SimpleChatView(ctk.CTkFrame):
             )
             btn_data.pack(side="right", padx=(6, 0))
 
-        btn_web_ai = ctk.CTkButton(
+        self.btn_ollama = ctk.CTkButton(
             right_actions,
-            text="🌐 Gemini Web",
-            width=115,
-            fg_color=curr["bg_card"],
-            hover_color=curr["border"],
-            text_color=curr["text_main"],
-            font=FONT_BODY_BOLD,
-            command=self.open_ai_web_with_context
-        )
-        btn_web_ai.pack(side="right", padx=4)
-
-        self.btn_ai_auth = ctk.CTkButton(
-            right_actions,
-            text="✨ Conectar IA Gratis",
+            text="🦙 Configurar Ollama",
             fg_color=curr["primary"],
             hover_color=curr["primary_hover"],
             font=FONT_BODY_BOLD,
-            command=self._open_ai_login_dialog
+            command=self._open_ollama_dialog
         )
-        self.btn_ai_auth.pack(side="right", padx=4)
+        self.btn_ollama.pack(side="right", padx=4)
 
         # Chat stream scrollable frame
         self.chat_scroll = ctk.CTkScrollableFrame(
@@ -168,59 +158,69 @@ class SimpleChatView(ctk.CTkFrame):
         )
         self.btn_send.pack(side="right", padx=6, pady=4)
 
-    def _get_ai_config(self):
-        if not self.db:
-            return "gemini", "", "gemini-2.5-flash"
-        provider = self.db.get_setting("ai_provider", "gemini")
-        if provider not in PROVIDERS:
-            provider = "gemini"
-        key = self.db.get_setting("ai_api_key", "")
-        default_model = PROVIDERS[provider]["default_models"][0]
-        model = self.db.get_setting("ai_model", default_model) or default_model
-        return provider, key.strip(), model.strip()
+    def _check_ollama_background(self):
+        """Non-blocking background check of Ollama status & installed models."""
+        def _worker():
+            installed_exe = is_ollama_installed()
+            running = is_ollama_running(timeout=1.5)
+            if installed_exe and not running:
+                running = start_ollama_server()
+            models = list_installed_models() if running else []
 
-    def _is_ai_connected(self):
-        _, key, _ = self._get_ai_config()
-        return bool(key)
+            saved_model = self.db.get_setting("ollama_model", "") if self.db else ""
+            chosen = saved_model if saved_model in models else (models[0] if models else None)
 
-    def _refresh_ai_status(self):
+            def _apply():
+                self._update_ollama_badge(installed_exe, running, models, chosen)
+
+            try:
+                self.after(0, _apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _update_ollama_badge(self, installed_exe, running, models, chosen):
         curr = ThemeManager.get_current_theme()
-        provider, key, model = self._get_ai_config()
-        if key:
-            p_name = PROVIDERS[provider]["short_name"]
-            self.btn_ai_auth.configure(
-                text=f"🟢 {p_name} ({model})",
+        if running and chosen:
+            self._ollama_ready = True
+            self._active_model = chosen
+            if self.db:
+                self.db.set_setting("ollama_model", chosen)
+            self.btn_ollama.configure(
+                text=f"🟢 Ollama ({chosen})",
                 fg_color=curr["success"],
                 hover_color="#047857"
             )
+        elif installed_exe:
+            self._ollama_ready = False
+            self._active_model = None
+            self.btn_ollama.configure(
+                text="🟡 Ollama: Descargar Modelo",
+                fg_color=curr.get("warning", "#d97706"),
+                hover_color="#b45309"
+            )
         else:
-            self.btn_ai_auth.configure(
-                text="✨ Conectar IA Gratis",
+            self._ollama_ready = False
+            self._active_model = None
+            self.btn_ollama.configure(
+                text="🦙 Instalar Ollama",
                 fg_color=curr["primary"],
                 hover_color=curr["primary_hover"]
             )
 
     def post_welcome_message(self):
-        provider, key, model = self._get_ai_config()
-        if key:
-            p_name = PROVIDERS[provider]["short_name"]
-            mode_line = f"🟢 Sesión activa con {p_name} ({model}) conectada a tu base financiera local."
-        else:
-            mode_line = (
-                "⚪ Actualmente estás usando el motor local offline.\n"
-                "💡 Para consultas inteligentes gratis con tu cuenta Google (sin tarjeta de crédito), "
-                "hacé clic en '✨ Conectar IA Gratis' arriba a la derecha (o usa '🌐 Gemini Web')."
-            )
-
         welcome_text = (
             "👋 ¡Hola! Bienvenido al Modo Simple de Controlito.\n\n"
-            f"{mode_line}\n\n"
-            "👉 Ejemplos de lo que podés consultar:\n"
+            "🦙 Asistente 100% Local con Ollama: tus movimientos y saldos nunca salen de tu computadora.\n"
+            "• Si Ollama ya tiene un modelo listo, arriba verás '🟢 Ollama (...)' y responderá con Inteligencia Artificial local.\n"
+            "• Si todavía no lo configuraste, hacé clic en el botón de arriba ('🦙 Instalar Ollama' o '🟡 Descargar Modelo') para hacerlo en 1 clic.\n"
+            "• Mientras tanto, el motor rápido interno ya responde tus consultas sobre saldos, TC, servicios y movimientos.\n\n"
+            "👉 Ejemplos:\n"
             "• '¿Cuánta plata tengo ahora?'\n"
             "• '¿Cuánto gasté en noviembre?'\n"
             "• '¿Por qué gasté más en TC que el mes pasado?'\n"
-            "• '¿Qué día gasté en comprar sube?'\n"
-            "• 'Dame oportunidades de mejora y ahorro'"
+            "• '¿Qué día gasté en comprar sube?'"
         )
         self.add_chat_bubble(welcome_text, is_user=False)
 
@@ -242,13 +242,12 @@ class SimpleChatView(ctk.CTkFrame):
         if not msg:
             return
 
-        self.last_user_query = msg
         self.input_entry.delete(0, "end")
         self.add_chat_bubble(msg, is_user=True)
         self.chat_history.append({"role": "user", "content": msg})
 
-        if self._is_ai_connected():
-            self._process_ai_reply(msg)
+        if self._ollama_ready and self._active_model:
+            self._process_ollama_reply(msg)
         else:
             self.after(80, lambda: self._process_local_reply(msg))
 
@@ -257,22 +256,20 @@ class SimpleChatView(ctk.CTkFrame):
         self.chat_history.append({"role": "assistant", "content": reply})
         self.add_chat_bubble(reply, is_user=False)
 
-    def _process_ai_reply(self, user_msg):
-        provider, api_key, model = self._get_ai_config()
-        p_name = PROVIDERS[provider]["short_name"]
-
+    def _process_ollama_reply(self, user_msg):
+        model = self._active_model
         self._is_busy = True
         self.btn_send.configure(state="disabled", text="⏳...")
 
         _, loading_lbl = self.add_chat_bubble(
-            f"⏳ Consultando a {p_name} ({model}) con tus datos reales de Controlito...",
+            f"🦙 Pensando localmente con Ollama ({model})...",
             is_user=False,
             return_label=True
         )
         history_snapshot = list(self.chat_history)
 
         def _worker():
-            ok, reply = ask_free_ai(provider, api_key, model, history_snapshot, self.db)
+            ok, reply = ask_ollama(model, history_snapshot, self.db)
 
             def _finish():
                 self._is_busy = False
@@ -283,8 +280,8 @@ class SimpleChatView(ctk.CTkFrame):
                 else:
                     local_reply = self.engine.process_query(user_msg)
                     combined = (
-                        f"⚠️ No se pudo responder con {p_name}: {reply}\n\n"
-                        f"--- Respuesta del Motor Local ---\n{local_reply}"
+                        f"⚠️ Aviso de Ollama ({reply})\n\n"
+                        f"--- Respuesta rápida del Motor Interno ---\n{local_reply}"
                     )
                     loading_lbl.configure(text=_clean_display_text(combined))
                 self.after(50, lambda: self.chat_scroll._parent_canvas.yview_moveto(1.0))
@@ -293,31 +290,13 @@ class SimpleChatView(ctk.CTkFrame):
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def open_ai_web_with_context(self):
-        """Copies current financial summary + prompt to clipboard and opens Gemini Web in the browser."""
-        q_current = self.input_entry.get().strip() or self.last_user_query
-        prompt = build_web_prompt(q_current, self.db)
-        try:
-            self.clipboard_clear()
-            self.clipboard_append(prompt)
-            self.update()
-        except Exception:
-            pass
-
-        webbrowser.open("https://gemini.google.com/app")
-        messagebox.showinfo(
-            "Gemini Web Listo",
-            "Se copió automáticamente tu resumen financiero actualizado (movimientos, categorías, servicios y saldos) al portapapeles.\n\n"
-            "En la pestaña de Google Gemini que se abrió en tu navegador, simplemente pegá con Ctrl + V y enviá."
-        )
-
-    def _open_ai_login_dialog(self):
-        """Modal dialog to connect Free AI (Google Gemini or Groq) via API Key."""
+    def _open_ollama_dialog(self):
+        """Modal dialog to install Ollama, start server, and download/choose local AI models."""
         curr = ThemeManager.get_current_theme()
         dlg = ctk.CTkToplevel(self)
-        dlg.title("Conectar IA Gratuita — Google Gemini / Groq")
-        dlg.geometry("540x560")
-        dlg.minsize(500, 500)
+        dlg.title("🦙 Configurar Ollama (IA 100% Local)")
+        dlg.geometry("560x580")
+        dlg.minsize(520, 520)
         dlg.transient(self)
         dlg.grab_set()
         dlg.configure(fg_color=curr["bg_main"])
@@ -325,157 +304,219 @@ class SimpleChatView(ctk.CTkFrame):
 
         dlg.update_idletasks()
         try:
-            x = self.winfo_rootx() + (self.winfo_width() // 2) - 270
-            y = self.winfo_rooty() + (self.winfo_height() // 2) - 280
+            x = self.winfo_rootx() + (self.winfo_width() // 2) - 280
+            y = self.winfo_rooty() + (self.winfo_height() // 2) - 290
             dlg.geometry(f"+{max(10, x)}+{max(10, y)}")
         except Exception:
             pass
 
         ctk.CTkLabel(
             dlg,
-            text="✨ Conectar IA Gratuita (Sin Tarjeta de Crédito)",
+            text="🦙 Ollama — Inteligencia Artificial Local y Privada",
             font=FONT_HEADER,
             text_color=curr["text_main"]
         ).pack(anchor="w", padx=25, pady=(18, 4))
 
         ctk.CTkLabel(
             dlg,
-            text="Elige un proveedor gratuito (Google Gemini con tu Gmail o Groq Cloud) para analizar tus finanzas con IA dentro de Controlito.",
+            text="Ejecuta modelos de IA directamente en tu computadora. Sin suscripciones, sin API Keys y sin enviar tus datos a internet.",
             font=FONT_SMALL,
             text_color=curr["text_muted"],
-            wraplength=490,
+            wraplength=510,
             justify="left"
         ).pack(anchor="w", padx=25, pady=(0, 12))
 
-        saved_provider, saved_key, saved_model = self._get_ai_config()
+        # --- Card 1: Ollama Installation & Service ---
+        card_srv = ctk.CTkFrame(dlg, fg_color=curr["bg_card"], corner_radius=10, border_width=1, border_color=curr["border"])
+        card_srv.pack(fill="x", padx=25, pady=(0, 12))
 
-        card = ctk.CTkFrame(dlg, fg_color=curr["bg_card"], corner_radius=10, border_width=1, border_color=curr["border"])
-        card.pack(fill="x", padx=25, pady=(0, 12))
+        ctk.CTkLabel(card_srv, text="1. Estado del Motor Ollama en Windows:", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(12, 4))
 
-        # Provider dropdown
-        ctk.CTkLabel(card, text="1. Proveedor de IA Gratuita:", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(14, 4))
-        label_to_key = {v["label"]: k for k, v in PROVIDERS.items()}
-        cb_provider = ctk.CTkComboBox(card, values=list(label_to_key.keys()), font=FONT_BODY)
-        cb_provider.pack(fill="x", padx=16, pady=(0, 10))
-        cb_provider.set(PROVIDERS[saved_provider]["label"])
+        lbl_srv_status = ctk.CTkLabel(card_srv, text="Comprobando...", font=FONT_BODY, text_color=curr["text_muted"])
+        lbl_srv_status.pack(anchor="w", padx=16, pady=(0, 8))
 
-        # Steps box
-        lbl_steps = ctk.CTkLabel(
-            card,
-            text=PROVIDERS[saved_provider]["steps"],
-            font=FONT_SMALL,
-            text_color=curr["text_muted"],
-            justify="left",
-            wraplength=460
-        )
-        lbl_steps.pack(anchor="w", padx=16, pady=(0, 8))
+        srv_btn_row = ctk.CTkFrame(card_srv, fg_color="transparent")
+        srv_btn_row.pack(fill="x", padx=16, pady=(0, 12))
 
-        btn_get_key = ctk.CTkButton(
-            card,
-            text=f"🔗 Obtener API Key Gratis de {PROVIDERS[saved_provider]['short_name']}",
+        btn_install_ollama = ctk.CTkButton(
+            srv_btn_row,
+            text="⬇️ Instalar Ollama Automáticamente",
             font=FONT_BODY_BOLD,
-            height=32,
-            fg_color="transparent",
-            border_width=1,
-            border_color=curr["primary"],
-            text_color=curr["text_accent"],
-            hover_color=curr["bg_main"],
-            command=lambda: webbrowser.open(PROVIDERS[label_to_key[cb_provider.get()]]["key_url"])
+            height=34,
+            fg_color=curr["primary"],
+            hover_color=curr["primary_hover"]
         )
-        btn_get_key.pack(fill="x", padx=16, pady=(0, 12))
+        btn_install_ollama.pack(side="left", padx=(0, 8))
 
-        # API Key Entry
-        ctk.CTkLabel(card, text="2. Pega tu API Key (se guarda 100% local):", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(0, 4))
-        ent_key = ctk.CTkEntry(
-            card,
-            font=FONT_BODY,
-            show="•",
-            placeholder_text=PROVIDERS[saved_provider]["key_placeholder"]
+        btn_start_srv = ctk.CTkButton(
+            srv_btn_row,
+            text="▶️ Iniciar Servicio",
+            font=FONT_BODY_BOLD,
+            height=34,
+            fg_color=curr.get("secondary", "#475569"),
+            hover_color=curr["border"]
         )
-        ent_key.pack(fill="x", padx=16, pady=(0, 10))
-        if saved_key:
-            ent_key.insert(0, saved_key)
+        btn_start_srv.pack(side="left")
 
-        # Model selection
-        ctk.CTkLabel(card, text="3. Modelo:", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w", padx=16, pady=(0, 4))
-        cb_model = ctk.CTkComboBox(card, values=PROVIDERS[saved_provider]["default_models"], font=FONT_BODY)
-        cb_model.pack(fill="x", padx=16, pady=(0, 14))
-        cb_model.set(saved_model if saved_model in PROVIDERS[saved_provider]["default_models"] else PROVIDERS[saved_provider]["default_models"][0])
+        # --- Card 2: Models Installed & Download ---
+        card_mod = ctk.CTkFrame(dlg, fg_color=curr["bg_card"], corner_radius=10, border_width=1, border_color=curr["border"])
+        card_mod.pack(fill="x", padx=25, pady=(0, 12))
 
-        def on_provider_change(_=None):
-            pkey = label_to_key[cb_provider.get()]
-            pinfo = PROVIDERS[pkey]
-            lbl_steps.configure(text=pinfo["steps"])
-            btn_get_key.configure(text=f"🔗 Obtener API Key Gratis de {pinfo['short_name']}")
-            ent_key.configure(placeholder_text=pinfo["key_placeholder"])
-            cb_model.configure(values=pinfo["default_models"])
-            cb_model.set(pinfo["default_models"][0])
+        ctk.CTkLabel(card_mod, text="2. Modelo Local Activo (para chatear):", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(12, 4))
 
-        cb_provider.configure(command=on_provider_change)
+        installed_models = list_installed_models() if is_ollama_running() else []
+        saved_model = self.db.get_setting("ollama_model", "") if self.db else ""
 
-        lbl_status = ctk.CTkLabel(dlg, text="", font=FONT_SMALL, text_color=curr["text_muted"], wraplength=490)
-        lbl_status.pack(padx=25, pady=(0, 8))
+        cb_installed = ctk.CTkComboBox(
+            card_mod,
+            values=installed_models if installed_models else ["Ningún modelo instalado aún"],
+            font=FONT_BODY
+        )
+        cb_installed.pack(fill="x", padx=16, pady=(0, 10))
+        if installed_models:
+            cb_installed.set(saved_model if saved_model in installed_models else installed_models[0])
 
-        btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
-        btn_row.pack(fill="x", padx=25, pady=(0, 18))
+        ctk.CTkLabel(card_mod, text="Descargar un modelo recomendado (solo se descarga una vez):", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w", padx=16, pady=(4, 4))
 
-        def do_connect():
-            pkey = label_to_key[cb_provider.get()]
-            raw_key = ent_key.get().strip()
-            chosen_model = cb_model.get().strip() or PROVIDERS[pkey]["default_models"][0]
-            lbl_status.configure(text=f"⏳ Verificando clave con {PROVIDERS[pkey]['short_name']}...", text_color=curr["text_accent"])
-            dlg.update()
+        rec_labels = [desc for _, desc in RECOMMENDED_MODELS]
+        rec_map = {desc: name for name, desc in RECOMMENDED_MODELS}
+        cb_download = ctk.CTkComboBox(card_mod, values=rec_labels, font=FONT_SMALL)
+        cb_download.pack(fill="x", padx=16, pady=(0, 8))
+        cb_download.set(rec_labels[0])
 
-            def _verify():
-                ok, msg, discovered = validate_ai_key(pkey, raw_key)
+        btn_pull = ctk.CTkButton(
+            card_mod,
+            text="📥 Descargar Modelo Seleccionado",
+            font=FONT_BODY_BOLD,
+            height=34,
+            fg_color=curr["success"],
+            hover_color="#059669"
+        )
+        btn_pull.pack(fill="x", padx=16, pady=(0, 12))
+
+        # Progress bar & log
+        lbl_progress = ctk.CTkLabel(dlg, text="", font=FONT_SMALL, text_color=curr["text_accent"], wraplength=500)
+        lbl_progress.pack(padx=25, pady=(0, 4))
+
+        progress_bar = ctk.CTkProgressBar(dlg, width=500)
+        progress_bar.pack(padx=25, pady=(0, 12))
+        progress_bar.set(0)
+
+        def refresh_dialog_state():
+            inst = is_ollama_installed()
+            run = is_ollama_running(timeout=1.5)
+            mods = list_installed_models() if run else []
+
+            if inst and run:
+                lbl_srv_status.configure(text="🟢 Ollama instalado y ejecutándose en 127.0.0.1:11434", text_color=curr["success"])
+                btn_install_ollama.configure(state="disabled", text="✅ Ollama Instalado")
+                btn_start_srv.configure(state="disabled")
+            elif inst:
+                lbl_srv_status.configure(text="🟡 Ollama instalado pero el servicio está detenido.", text_color=curr["warning"])
+                btn_install_ollama.configure(state="disabled", text="✅ Ollama Instalado")
+                btn_start_srv.configure(state="normal")
+            else:
+                lbl_srv_status.configure(text="🔴 Ollama no está instalado en esta PC.", text_color=curr["danger"])
+                btn_install_ollama.configure(state="normal", text="⬇️ Instalar Ollama Automáticamente")
+                btn_start_srv.configure(state="disabled")
+
+            if mods:
+                cb_installed.configure(values=mods)
+                cur_sel = self.db.get_setting("ollama_model", "") if self.db else ""
+                cb_installed.set(cur_sel if cur_sel in mods else mods[0])
+            else:
+                cb_installed.configure(values=["Ningún modelo instalado aún"])
+                cb_installed.set("Ningún modelo instalado aún")
+
+            chosen = cb_installed.get() if mods else None
+            self._update_ollama_badge(inst, run, mods, chosen)
+
+        def do_install_ollama():
+            btn_install_ollama.configure(state="disabled")
+            lbl_progress.configure(text="⏳ Instalando Ollama en Windows (esto puede tardar 1-2 minutos)...")
+            progress_bar.configure(mode="indeterminate")
+            progress_bar.start()
+
+            def _worker():
+                ok, msg = install_ollama_windows(
+                    progress_callback=lambda t: self.after(0, lambda m=t: lbl_progress.configure(text=m))
+                )
 
                 def _done():
-                    if ok:
-                        final_model = chosen_model
-                        if discovered and chosen_model not in discovered:
-                            final_model = discovered[0]
-                        self.db.set_setting("ai_provider", pkey)
-                        self.db.set_setting("ai_api_key", raw_key)
-                        self.db.set_setting("ai_model", final_model)
-                        self._refresh_ai_status()
-                        dlg.destroy()
-                        self.add_chat_bubble(
-                            f"🟢 ¡{PROVIDERS[pkey]['short_name']} conectado gratis ({final_model})! Ya podés hacer cualquier consulta sobre tus finanzas.",
-                            is_user=False
-                        )
-                    else:
-                        lbl_status.configure(text=f"❌ {msg}", text_color=curr["danger"])
+                    progress_bar.stop()
+                    progress_bar.configure(mode="determinate")
+                    progress_bar.set(1.0 if ok else 0.0)
+                    lbl_progress.configure(text=("✅ " if ok else "❌ ") + msg)
+                    refresh_dialog_state()
 
                 self.after(0, _done)
 
-            threading.Thread(target=_verify, daemon=True).start()
+            threading.Thread(target=_worker, daemon=True).start()
 
-        def do_disconnect():
-            self.db.set_setting("ai_api_key", "")
-            self._refresh_ai_status()
+        def do_start_srv():
+            lbl_progress.configure(text="⏳ Iniciando servidor local de Ollama...")
+            def _worker():
+                ok = start_ollama_server()
+                def _done():
+                    lbl_progress.configure(text="🟢 Servicio Ollama iniciado." if ok else "❌ No se pudo iniciar Ollama.")
+                    refresh_dialog_state()
+                self.after(0, _done)
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def do_pull_model():
+            sel_desc = cb_download.get()
+            model_name = rec_map.get(sel_desc, "llama3.2:3b")
+            btn_pull.configure(state="disabled")
+            progress_bar.configure(mode="determinate")
+            progress_bar.set(0)
+            lbl_progress.configure(text=f"⏳ Descargando '{model_name}' (100% gratis)...")
+
+            def _worker():
+                def _cb(status_txt, pct):
+                    self.after(0, lambda s=status_txt, p=pct: [
+                        lbl_progress.configure(text=f"📥 {model_name} — {s}"),
+                        progress_bar.set(max(0.0, min(1.0, p)))
+                    ])
+
+                ok, msg = pull_model(model_name, progress_callback=_cb)
+
+                def _done():
+                    btn_pull.configure(state="normal")
+                    progress_bar.set(1.0 if ok else 0.0)
+                    lbl_progress.configure(text=("✅ " if ok else "❌ ") + msg)
+                    if ok and self.db:
+                        self.db.set_setting("ollama_model", model_name)
+                    refresh_dialog_state()
+
+                self.after(0, _done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def do_save_and_close():
+            mods = list_installed_models() if is_ollama_running() else []
+            sel = cb_installed.get()
+            if mods and sel in mods:
+                if self.db:
+                    self.db.set_setting("ollama_model", sel)
+                self._update_ollama_badge(True, True, mods, sel)
+                self.add_chat_bubble(f"🟢 Ollama listo con el modelo local '{sel}'. ¡Ya podés consultarme lo que quieras!", is_user=False)
             dlg.destroy()
-            self.add_chat_bubble("⚪ Sesión de IA desconectada. Volviste al Modo Local offline.", is_user=False)
+
+        btn_install_ollama.configure(command=do_install_ollama)
+        btn_start_srv.configure(command=do_start_srv)
+        btn_pull.configure(command=do_pull_model)
 
         ctk.CTkButton(
-            btn_row,
-            text="✓ Verificar y Conectar Gratis",
-            fg_color=curr["success"],
-            hover_color="#059669",
+            dlg,
+            text="✓ Guardar y Usar Modelo Activo",
+            fg_color=curr["primary"],
+            hover_color=curr["primary_hover"],
             font=FONT_BODY_BOLD,
             height=38,
-            command=do_connect
-        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+            command=do_save_and_close
+        ).pack(fill="x", padx=25, pady=(0, 16))
 
-        if saved_key:
-            ctk.CTkButton(
-                btn_row,
-                text="🚪 Desconectar",
-                fg_color=curr["danger"],
-                hover_color="#b91c1c",
-                font=FONT_BODY_BOLD,
-                height=38,
-                command=do_disconnect
-            ).pack(side="right")
+        refresh_dialog_state()
 
     def add_chat_bubble(self, text, is_user=False, return_label=False):
         curr = ThemeManager.get_current_theme()
@@ -493,9 +534,8 @@ class SimpleChatView(ctk.CTkFrame):
 
         if is_user:
             prefix = "Tú: "
-        elif self._is_ai_connected():
-            pkey, _, _ = self._get_ai_config()
-            prefix = f"✨ {PROVIDERS[pkey]['short_name']} + Controlito: "
+        elif self._ollama_ready and self._active_model:
+            prefix = f"🦙 Ollama ({self._active_model}): "
         else:
             prefix = "🤖 Controlito: "
 
