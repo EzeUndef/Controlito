@@ -1,13 +1,12 @@
-"""Simple Mode view: Natural language conversational chat with optional ChatGPT (OpenAI) integration."""
+"""Simple Mode view: Natural language conversational chat with Free AI (Google Gemini & Groq)."""
 import re
 import threading
 import webbrowser
 import customtkinter as ctk
 from tkinter import messagebox
 from utils.chat_engine import FinancialChatEngine
-from utils.openai_client import (
-    OPENAI_MODELS, OPENAI_API_KEYS_URL, CHATGPT_WEB_URL,
-    validate_openai_key, ask_chatgpt, build_web_prompt
+from utils.ai_client import (
+    PROVIDERS, validate_ai_key, ask_free_ai, build_web_prompt
 )
 from ui.theme import (
     ThemeManager, COLOR_PRIMARY, COLOR_PRIMARY_HOVER, COLOR_SUCCESS, COLOR_DANGER,
@@ -60,7 +59,7 @@ class SimpleChatView(ctk.CTkFrame):
 
         lbl_sub = ctk.CTkLabel(
             title_box,
-            text="Consulta tus finanzas en lenguaje natural. Conecta ChatGPT para análisis libres con IA o usa el modo local.",
+            text="Consulta tus finanzas en lenguaje natural. Conecta IA Gratuita (Gemini / Groq) o usa el motor local.",
             font=FONT_SMALL,
             text_color=curr["text_muted"]
         )
@@ -74,7 +73,7 @@ class SimpleChatView(ctk.CTkFrame):
             btn_data = ctk.CTkButton(
                 right_actions,
                 text="📊 Modo Data",
-                width=115,
+                width=110,
                 fg_color=curr["bg_card"],
                 hover_color=curr["border"],
                 font=FONT_BODY_BOLD,
@@ -82,27 +81,27 @@ class SimpleChatView(ctk.CTkFrame):
             )
             btn_data.pack(side="right", padx=(6, 0))
 
-        btn_web_gpt = ctk.CTkButton(
+        btn_web_ai = ctk.CTkButton(
             right_actions,
-            text="🌐 ChatGPT Web",
-            width=125,
+            text="🌐 Gemini Web",
+            width=115,
             fg_color=curr["bg_card"],
             hover_color=curr["border"],
             text_color=curr["text_main"],
             font=FONT_BODY_BOLD,
-            command=self.open_chatgpt_web_with_context
+            command=self.open_ai_web_with_context
         )
-        btn_web_gpt.pack(side="right", padx=4)
+        btn_web_ai.pack(side="right", padx=4)
 
-        self.btn_chatgpt_auth = ctk.CTkButton(
+        self.btn_ai_auth = ctk.CTkButton(
             right_actions,
-            text="🔑 Conectar ChatGPT",
+            text="✨ Conectar IA Gratis",
             fg_color=curr["primary"],
             hover_color=curr["primary_hover"],
             font=FONT_BODY_BOLD,
-            command=self._open_chatgpt_login_dialog
+            command=self._open_ai_login_dialog
         )
-        self.btn_chatgpt_auth.pack(side="right", padx=4)
+        self.btn_ai_auth.pack(side="right", padx=4)
 
         # Chat stream scrollable frame
         self.chat_scroll = ctk.CTkScrollableFrame(
@@ -112,7 +111,7 @@ class SimpleChatView(ctk.CTkFrame):
         )
         self.chat_scroll.pack(fill="both", expand=True, padx=25, pady=(4, 8))
 
-        # Suggestion chips container (2 rows x 3 columns so nothing gets clipped off screen)
+        # Suggestion chips container (2 rows x 3 columns)
         chips_frame = ctk.CTkFrame(self, fg_color="transparent")
         chips_frame.pack(fill="x", padx=25, pady=(0, 6))
         chips_frame.grid_columnconfigure((0, 1, 2), weight=1, uniform="chip_col")
@@ -169,34 +168,48 @@ class SimpleChatView(ctk.CTkFrame):
         )
         self.btn_send.pack(side="right", padx=6, pady=4)
 
-    def _is_chatgpt_connected(self):
-        key = self.db.get_setting("openai_api_key", "") if self.db else ""
-        return bool(key and key.strip().startswith("sk-"))
+    def _get_ai_config(self):
+        if not self.db:
+            return "gemini", "", "gemini-2.5-flash"
+        provider = self.db.get_setting("ai_provider", "gemini")
+        if provider not in PROVIDERS:
+            provider = "gemini"
+        key = self.db.get_setting("ai_api_key", "")
+        default_model = PROVIDERS[provider]["default_models"][0]
+        model = self.db.get_setting("ai_model", default_model) or default_model
+        return provider, key.strip(), model.strip()
+
+    def _is_ai_connected(self):
+        _, key, _ = self._get_ai_config()
+        return bool(key)
 
     def _refresh_ai_status(self):
         curr = ThemeManager.get_current_theme()
-        if self._is_chatgpt_connected():
-            model = self.db.get_setting("openai_model", "gpt-4o-mini")
-            self.btn_chatgpt_auth.configure(
-                text=f"🟢 ChatGPT ({model})",
+        provider, key, model = self._get_ai_config()
+        if key:
+            p_name = PROVIDERS[provider]["short_name"]
+            self.btn_ai_auth.configure(
+                text=f"🟢 {p_name} ({model})",
                 fg_color=curr["success"],
                 hover_color="#047857"
             )
         else:
-            self.btn_chatgpt_auth.configure(
-                text="🔑 Conectar ChatGPT",
+            self.btn_ai_auth.configure(
+                text="✨ Conectar IA Gratis",
                 fg_color=curr["primary"],
                 hover_color=curr["primary_hover"]
             )
 
     def post_welcome_message(self):
-        if self._is_chatgpt_connected():
-            model = self.db.get_setting("openai_model", "gpt-4o-mini")
-            mode_line = f"🟢 Sesión activa con ChatGPT ({model}) conectada a tu base financiera local."
+        provider, key, model = self._get_ai_config()
+        if key:
+            p_name = PROVIDERS[provider]["short_name"]
+            mode_line = f"🟢 Sesión activa con {p_name} ({model}) conectada a tu base financiera local."
         else:
             mode_line = (
                 "⚪ Actualmente estás usando el motor local offline.\n"
-                "💡 Para consultas libres con Inteligencia Artificial, hacé clic en '🔑 Conectar ChatGPT' arriba a la derecha (o usa '🌐 ChatGPT Web' para abrirlo en tu navegador con tus datos ya copiados)."
+                "💡 Para consultas inteligentes gratis con tu cuenta Google (sin tarjeta de crédito), "
+                "hacé clic en '✨ Conectar IA Gratis' arriba a la derecha (o usa '🌐 Gemini Web')."
             )
 
         welcome_text = (
@@ -234,8 +247,8 @@ class SimpleChatView(ctk.CTkFrame):
         self.add_chat_bubble(msg, is_user=True)
         self.chat_history.append({"role": "user", "content": msg})
 
-        if self._is_chatgpt_connected():
-            self._process_chatgpt_reply(msg)
+        if self._is_ai_connected():
+            self._process_ai_reply(msg)
         else:
             self.after(80, lambda: self._process_local_reply(msg))
 
@@ -244,22 +257,22 @@ class SimpleChatView(ctk.CTkFrame):
         self.chat_history.append({"role": "assistant", "content": reply})
         self.add_chat_bubble(reply, is_user=False)
 
-    def _process_chatgpt_reply(self, user_msg):
+    def _process_ai_reply(self, user_msg):
+        provider, api_key, model = self._get_ai_config()
+        p_name = PROVIDERS[provider]["short_name"]
+
         self._is_busy = True
         self.btn_send.configure(state="disabled", text="⏳...")
 
-        loading_row, loading_lbl = self.add_chat_bubble(
-            "⏳ Consultando a ChatGPT con tus datos reales de Controlito...",
+        _, loading_lbl = self.add_chat_bubble(
+            f"⏳ Consultando a {p_name} ({model}) con tus datos reales de Controlito...",
             is_user=False,
             return_label=True
         )
-
-        api_key = self.db.get_setting("openai_api_key", "")
-        model = self.db.get_setting("openai_model", "gpt-4o-mini")
         history_snapshot = list(self.chat_history)
 
         def _worker():
-            ok, reply = ask_chatgpt(api_key, model, history_snapshot, self.db)
+            ok, reply = ask_free_ai(provider, api_key, model, history_snapshot, self.db)
 
             def _finish():
                 self._is_busy = False
@@ -268,10 +281,9 @@ class SimpleChatView(ctk.CTkFrame):
                     self.chat_history.append({"role": "assistant", "content": reply})
                     loading_lbl.configure(text=_clean_display_text(reply))
                 else:
-                    # Show error and fallback local analysis cleanly
                     local_reply = self.engine.process_query(user_msg)
                     combined = (
-                        f"⚠️ No se pudo responder con ChatGPT: {reply}\n\n"
+                        f"⚠️ No se pudo responder con {p_name}: {reply}\n\n"
                         f"--- Respuesta del Motor Local ---\n{local_reply}"
                     )
                     loading_lbl.configure(text=_clean_display_text(combined))
@@ -281,8 +293,8 @@ class SimpleChatView(ctk.CTkFrame):
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def open_chatgpt_web_with_context(self):
-        """Copies current financial summary + prompt to clipboard and opens chatgpt.com in the browser."""
+    def open_ai_web_with_context(self):
+        """Copies current financial summary + prompt to clipboard and opens Gemini Web in the browser."""
         q_current = self.input_entry.get().strip() or self.last_user_query
         prompt = build_web_prompt(q_current, self.db)
         try:
@@ -292,20 +304,20 @@ class SimpleChatView(ctk.CTkFrame):
         except Exception:
             pass
 
-        webbrowser.open(CHATGPT_WEB_URL)
+        webbrowser.open("https://gemini.google.com/app")
         messagebox.showinfo(
-            "ChatGPT Web Listo",
+            "Gemini Web Listo",
             "Se copió automáticamente tu resumen financiero actualizado (movimientos, categorías, servicios y saldos) al portapapeles.\n\n"
-            "En la pestaña de ChatGPT que se abrió en tu navegador, simplemente pegá con Ctrl + V y enviá."
+            "En la pestaña de Google Gemini que se abrió en tu navegador, simplemente pegá con Ctrl + V y enviá."
         )
 
-    def _open_chatgpt_login_dialog(self):
-        """Modal dialog to sign in / connect OpenAI ChatGPT API Key cleanly."""
+    def _open_ai_login_dialog(self):
+        """Modal dialog to connect Free AI (Google Gemini or Groq) via API Key."""
         curr = ThemeManager.get_current_theme()
         dlg = ctk.CTkToplevel(self)
-        dlg.title("Conectar Cuenta ChatGPT / OpenAI")
-        dlg.geometry("520x500")
-        dlg.minsize(480, 460)
+        dlg.title("Conectar IA Gratuita — Google Gemini / Groq")
+        dlg.geometry("540x560")
+        dlg.minsize(500, 500)
         dlg.transient(self)
         dlg.grab_set()
         dlg.configure(fg_color=curr["bg_main"])
@@ -313,98 +325,122 @@ class SimpleChatView(ctk.CTkFrame):
 
         dlg.update_idletasks()
         try:
-            x = self.winfo_rootx() + (self.winfo_width() // 2) - 260
-            y = self.winfo_rooty() + (self.winfo_height() // 2) - 250
+            x = self.winfo_rootx() + (self.winfo_width() // 2) - 270
+            y = self.winfo_rooty() + (self.winfo_height() // 2) - 280
             dlg.geometry(f"+{max(10, x)}+{max(10, y)}")
         except Exception:
             pass
 
         ctk.CTkLabel(
             dlg,
-            text="🤖 Integración con ChatGPT (OpenAI)",
+            text="✨ Conectar IA Gratuita (Sin Tarjeta de Crédito)",
             font=FONT_HEADER,
             text_color=curr["text_main"]
         ).pack(anchor="w", padx=25, pady=(18, 4))
 
         ctk.CTkLabel(
             dlg,
-            text="Inicia sesión conectando tu clave API de OpenAI para que el asistente responda dentro de Controlito usando IA real sobre tus datos locales.",
+            text="Elige un proveedor gratuito (Google Gemini con tu Gmail o Groq Cloud) para analizar tus finanzas con IA dentro de Controlito.",
             font=FONT_SMALL,
             text_color=curr["text_muted"],
-            wraplength=470,
+            wraplength=490,
             justify="left"
         ).pack(anchor="w", padx=25, pady=(0, 12))
+
+        saved_provider, saved_key, saved_model = self._get_ai_config()
 
         card = ctk.CTkFrame(dlg, fg_color=curr["bg_card"], corner_radius=10, border_width=1, border_color=curr["border"])
         card.pack(fill="x", padx=25, pady=(0, 12))
 
-        ctk.CTkLabel(card, text="OpenAI API Key (se guarda 100% local en tu PC):", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(14, 4))
+        # Provider dropdown
+        ctk.CTkLabel(card, text="1. Proveedor de IA Gratuita:", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(14, 4))
+        label_to_key = {v["label"]: k for k, v in PROVIDERS.items()}
+        cb_provider = ctk.CTkComboBox(card, values=list(label_to_key.keys()), font=FONT_BODY)
+        cb_provider.pack(fill="x", padx=16, pady=(0, 10))
+        cb_provider.set(PROVIDERS[saved_provider]["label"])
 
-        existing_key = self.db.get_setting("openai_api_key", "") if self.db else ""
-        ent_key = ctk.CTkEntry(card, font=FONT_BODY, show="•", placeholder_text="sk-proj-...")
-        ent_key.pack(fill="x", padx=16, pady=(0, 10))
-        if existing_key:
-            ent_key.insert(0, existing_key)
-
-        ctk.CTkLabel(card, text="Modelo de ChatGPT:", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w", padx=16, pady=(0, 4))
-        cb_model = ctk.CTkComboBox(card, values=OPENAI_MODELS, font=FONT_BODY)
-        cb_model.pack(fill="x", padx=16, pady=(0, 12))
-        cb_model.set(self.db.get_setting("openai_model", "gpt-4o-mini") if self.db else "gpt-4o-mini")
+        # Steps box
+        lbl_steps = ctk.CTkLabel(
+            card,
+            text=PROVIDERS[saved_provider]["steps"],
+            font=FONT_SMALL,
+            text_color=curr["text_muted"],
+            justify="left",
+            wraplength=460
+        )
+        lbl_steps.pack(anchor="w", padx=16, pady=(0, 8))
 
         btn_get_key = ctk.CTkButton(
             card,
-            text="🔗 Obtener / Crear mi API Key en platform.openai.com",
-            font=FONT_SMALL,
-            height=30,
+            text=f"🔗 Obtener API Key Gratis de {PROVIDERS[saved_provider]['short_name']}",
+            font=FONT_BODY_BOLD,
+            height=32,
             fg_color="transparent",
             border_width=1,
-            border_color=curr["border"],
+            border_color=curr["primary"],
             text_color=curr["text_accent"],
             hover_color=curr["bg_main"],
-            command=lambda: webbrowser.open(OPENAI_API_KEYS_URL)
+            command=lambda: webbrowser.open(PROVIDERS[label_to_key[cb_provider.get()]]["key_url"])
         )
-        btn_get_key.pack(fill="x", padx=16, pady=(0, 14))
+        btn_get_key.pack(fill="x", padx=16, pady=(0, 12))
 
-        # Info box explaining Web vs API login honestly
-        note_box = ctk.CTkFrame(dlg, fg_color=curr["bg_card"], corner_radius=8)
-        note_box.pack(fill="x", padx=25, pady=(0, 14))
-        ctk.CTkLabel(
-            note_box,
-            text=(
-                "ℹ️ Nota sobre cuentas ChatGPT Free/Plus:\n"
-                "OpenAI no permite iniciar sesión con usuario/contraseña web dentro de apps externas; "
-                "para uso integrado requiere API Key. Si preferís usar tu sesión web gratuita/Plus sin clave API, "
-                "usá el botón '🌐 ChatGPT Web' que copia tu contexto y abre chatgpt.com."
-            ),
-            font=FONT_SMALL,
-            text_color=curr["text_muted"],
-            wraplength=455,
-            justify="left"
-        ).pack(padx=12, pady=10, anchor="w")
+        # API Key Entry
+        ctk.CTkLabel(card, text="2. Pega tu API Key (se guarda 100% local):", font=FONT_BODY_BOLD, text_color=curr["text_main"]).pack(anchor="w", padx=16, pady=(0, 4))
+        ent_key = ctk.CTkEntry(
+            card,
+            font=FONT_BODY,
+            show="•",
+            placeholder_text=PROVIDERS[saved_provider]["key_placeholder"]
+        )
+        ent_key.pack(fill="x", padx=16, pady=(0, 10))
+        if saved_key:
+            ent_key.insert(0, saved_key)
 
-        lbl_status = ctk.CTkLabel(dlg, text="", font=FONT_SMALL, text_color=curr["text_muted"])
-        lbl_status.pack(padx=25, pady=(0, 6))
+        # Model selection
+        ctk.CTkLabel(card, text="3. Modelo:", font=FONT_SMALL, text_color=curr["text_muted"]).pack(anchor="w", padx=16, pady=(0, 4))
+        cb_model = ctk.CTkComboBox(card, values=PROVIDERS[saved_provider]["default_models"], font=FONT_BODY)
+        cb_model.pack(fill="x", padx=16, pady=(0, 14))
+        cb_model.set(saved_model if saved_model in PROVIDERS[saved_provider]["default_models"] else PROVIDERS[saved_provider]["default_models"][0])
+
+        def on_provider_change(_=None):
+            pkey = label_to_key[cb_provider.get()]
+            pinfo = PROVIDERS[pkey]
+            lbl_steps.configure(text=pinfo["steps"])
+            btn_get_key.configure(text=f"🔗 Obtener API Key Gratis de {pinfo['short_name']}")
+            ent_key.configure(placeholder_text=pinfo["key_placeholder"])
+            cb_model.configure(values=pinfo["default_models"])
+            cb_model.set(pinfo["default_models"][0])
+
+        cb_provider.configure(command=on_provider_change)
+
+        lbl_status = ctk.CTkLabel(dlg, text="", font=FONT_SMALL, text_color=curr["text_muted"], wraplength=490)
+        lbl_status.pack(padx=25, pady=(0, 8))
 
         btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
         btn_row.pack(fill="x", padx=25, pady=(0, 18))
 
         def do_connect():
+            pkey = label_to_key[cb_provider.get()]
             raw_key = ent_key.get().strip()
-            chosen_model = cb_model.get().strip() or "gpt-4o-mini"
-            lbl_status.configure(text="⏳ Verificando credenciales con OpenAI...", text_color=curr["text_accent"])
+            chosen_model = cb_model.get().strip() or PROVIDERS[pkey]["default_models"][0]
+            lbl_status.configure(text=f"⏳ Verificando clave con {PROVIDERS[pkey]['short_name']}...", text_color=curr["text_accent"])
             dlg.update()
 
             def _verify():
-                ok, msg = validate_openai_key(raw_key)
+                ok, msg, discovered = validate_ai_key(pkey, raw_key)
 
                 def _done():
                     if ok:
-                        self.db.set_setting("openai_api_key", raw_key)
-                        self.db.set_setting("openai_model", chosen_model)
+                        final_model = chosen_model
+                        if discovered and chosen_model not in discovered:
+                            final_model = discovered[0]
+                        self.db.set_setting("ai_provider", pkey)
+                        self.db.set_setting("ai_api_key", raw_key)
+                        self.db.set_setting("ai_model", final_model)
                         self._refresh_ai_status()
                         dlg.destroy()
                         self.add_chat_bubble(
-                            f"🟢 ¡ChatGPT conectado ({chosen_model})! Ya podés hacer cualquier consulta sobre tus finanzas.",
+                            f"🟢 ¡{PROVIDERS[pkey]['short_name']} conectado gratis ({final_model})! Ya podés hacer cualquier consulta sobre tus finanzas.",
                             is_user=False
                         )
                     else:
@@ -415,14 +451,14 @@ class SimpleChatView(ctk.CTkFrame):
             threading.Thread(target=_verify, daemon=True).start()
 
         def do_disconnect():
-            self.db.set_setting("openai_api_key", "")
+            self.db.set_setting("ai_api_key", "")
             self._refresh_ai_status()
             dlg.destroy()
-            self.add_chat_bubble("⚪ Sesión de ChatGPT desconectada. Volviste al Modo Local offline.", is_user=False)
+            self.add_chat_bubble("⚪ Sesión de IA desconectada. Volviste al Modo Local offline.", is_user=False)
 
         ctk.CTkButton(
             btn_row,
-            text="✓ Verificar y Conectar",
+            text="✓ Verificar y Conectar Gratis",
             fg_color=curr["success"],
             hover_color="#059669",
             font=FONT_BODY_BOLD,
@@ -430,10 +466,10 @@ class SimpleChatView(ctk.CTkFrame):
             command=do_connect
         ).pack(side="left", fill="x", expand=True, padx=(0, 8))
 
-        if existing_key:
+        if saved_key:
             ctk.CTkButton(
                 btn_row,
-                text="🚪 Cerrar Sesión",
+                text="🚪 Desconectar",
                 fg_color=curr["danger"],
                 hover_color="#b91c1c",
                 font=FONT_BODY_BOLD,
@@ -455,7 +491,14 @@ class SimpleChatView(ctk.CTkFrame):
         bubble = ctk.CTkFrame(bubble_row, fg_color=bubble_color, corner_radius=12)
         bubble.pack(side=side, anchor="e" if is_user else "w", padx=5)
 
-        prefix = "Tú: " if is_user else ("🤖 ChatGPT + Controlito: " if self._is_chatgpt_connected() else "🤖 Controlito: ")
+        if is_user:
+            prefix = "Tú: "
+        elif self._is_ai_connected():
+            pkey, _, _ = self._get_ai_config()
+            prefix = f"✨ {PROVIDERS[pkey]['short_name']} + Controlito: "
+        else:
+            prefix = "🤖 Controlito: "
+
         lbl_head = ctk.CTkLabel(
             bubble,
             text=prefix,

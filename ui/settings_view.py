@@ -331,7 +331,7 @@ class SettingsView(ctk.CTkFrame):
         ctk.CTkLabel(sec_info, text="🛡️ Información del Sistema y Licencia", font=FONT_HEADER, text_color=curr["text_main"]).pack(anchor="w", padx=20, pady=(15, 4))
 
         info_text = (
-            "• Versión: Controlito v1.2.2 Empresarial\n"
+            "• Versión: Controlito v1.2.3 Empresarial\n"
             "• Privacidad: 100% Local y Privado. Sin servidores externos ni telemetría.\n"
             "• Base de Datos: SQLite 3 con modo WAL de alta velocidad y atomic backups.\n"
             "• Sincronización: Compatible con carpetas compartidas de Google Drive, OneDrive y Dropbox.\n"
