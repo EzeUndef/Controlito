@@ -2,7 +2,7 @@
 ; Requiere Inno Setup 6+
 
 #define MyAppName "Controlito"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "Controlito Open Source"
 #define MyAppURL "https://github.com/EzeUndef/Controlito"
 #define MyAppExeName "Controlito.exe"
@@ -23,7 +23,7 @@ AllowNoIcons=yes
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=..\dist_installer
-OutputBaseFilename=Controlito_Setup_v1.2.1
+OutputBaseFilename=Controlito_Setup_v1.2.2
 ; Máxima compresión para un instalador ligero y rápido
 Compression=lzma2/ultra64
 SolidCompression=yes

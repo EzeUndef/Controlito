@@ -31,7 +31,7 @@ def get_github_token():
     return None
 
 
-def publish_release(tag="v1.2.1", title="Controlito v1.2.1 - Edición Empresarial", notes=None):
+def publish_release(tag="v1.2.2", title="Controlito v1.2.2 - Edición Empresarial", notes=None):
     token = get_github_token()
     if not token:
         print("ERROR: No se encontró token de GitHub. Asegúrate de tener credenciales configuradas en Git.")
@@ -51,10 +51,9 @@ def publish_release(tag="v1.2.1", title="Controlito v1.2.1 - Edición Empresaria
         notes = (
             f"## 🏦 Controlito {tag} — Edición Empresarial\n\n"
             "### 🚀 Novedades y Mejoras:\n"
-            "- **Categorías conectadas al Dashboard**: Las categorías nuevas (como Educación) se sincronizan al instante con Dashboard, Movimientos y Presupuesto.\n"
-            "- **Dashboard interactivo por Categoría**: Filtro por categoría, desglose completo de todas las categorías registradas y carga rápida de movimientos.\n"
-            "- **Agente Financiero (Modo Simple) corregido**: Reconocimiento tolerante a tildes, comparativas precisas de Tarjetas de Crédito (TC) y categorías, suma exacta de ahorros USD y formato limpio.\n"
-            "- **Sobrante del Mes Anterior en Movimientos**: Nuevo botón `📥 Cargar Sobrante Mes Ant.` para arrastrar lo que quedó de cualquier mes previo hacia un nuevo mes.\n\n"
+            "- **Integración con ChatGPT (OpenAI)**: Inicia sesión con tu OpenAI API Key (`gpt-4o-mini`, `gpt-4o`) dentro del Chat Asistente para analizar tus finanzas reales con IA, o abre **ChatGPT Web** con tu contexto financiero ya copiado.\n"
+            "- **Volcar Sobrante al Mes Siguiente + Auto-Descuento**: Pasa el sobrante de cualquier mes al mes siguiente con sincronización automática. Si cargás o editás un gasto en el mes origen (ej: -$20.000), el sobrante volcado en el mes siguiente se descuenta y actualiza automáticamente.\n"
+            "- **UI del Asistente mejorada**: Botones rápidos en grilla 2x3 sin recorte lateral y respuestas limpias.\n\n"
             "### 📥 Instalación:\n"
             f"Descarga el archivo adjunto `{asset_name}` y ejecútalo para instalar o actualizar en Windows 10/11."
         )

@@ -200,10 +200,24 @@ class DatabaseManager:
                 value TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS carryover_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_anio INTEGER NOT NULL,
+                source_mes INTEGER NOT NULL,
+                target_anio INTEGER NOT NULL,
+                target_mes INTEGER NOT NULL,
+                transaction_id INTEGER NOT NULL UNIQUE,
+                auto_sync INTEGER DEFAULT 1,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+                UNIQUE(source_anio, source_mes, target_anio, target_mes)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_trans_fecha ON transactions(fecha);
             CREATE INDEX IF NOT EXISTS idx_trans_anio_mes ON transactions(anio, mes);
             CREATE INDEX IF NOT EXISTS idx_trans_categoria ON transactions(categoria);
             CREATE INDEX IF NOT EXISTS idx_services_anio ON services(anio);
+            CREATE INDEX IF NOT EXISTS idx_carryover_source ON carryover_links(source_anio, source_mes);
         """)
         self.conn.commit()
 
@@ -261,9 +275,11 @@ class DatabaseManager:
             "INSERT INTO transactions (fecha, categoria, descripcion, ingreso, gasto, mes, anio) VALUES (?,?,?,?,?,?,?)",
             (str(fecha), categoria, descripcion, ingreso, gasto, mes, anio)
         )
+        tid = cursor.lastrowid
         if auto_commit:
+            self.sync_carryovers_from(anio, mes, auto_commit=False)
             self.conn.commit()
-        return cursor.lastrowid
+        return tid
 
     def add_transactions_bulk(self, rows):
         """Insert many transactions at once with a single commit.
@@ -271,6 +287,7 @@ class DatabaseManager:
         """
         from datetime import datetime as _dt
         params = []
+        affected_months = set()
         for r in rows:
             fecha = r["fecha"]
             if isinstance(fecha, str):
@@ -282,12 +299,15 @@ class DatabaseManager:
             ingreso = max(0.0, float(r.get("ingreso", 0))) if r.get("ingreso") else 0.0
             gasto = max(0.0, float(r.get("gasto", 0))) if r.get("gasto") else 0.0
             params.append((str(fecha), categoria, descripcion, ingreso, gasto, mes, anio))
+            affected_months.add((anio, mes))
 
         cursor = self.conn.cursor()
         cursor.executemany(
             "INSERT INTO transactions (fecha, categoria, descripcion, ingreso, gasto, mes, anio) VALUES (?,?,?,?,?,?,?)",
             params
         )
+        for ay, am in affected_months:
+            self.sync_carryovers_from(ay, am, auto_commit=False)
         self.conn.commit()
         return len(params)
 
@@ -303,16 +323,131 @@ class DatabaseManager:
         gasto = max(0.0, float(gasto)) if gasto else 0.0
         tid = int(tid)
 
+        old_row = self.conn.execute("SELECT anio, mes FROM transactions WHERE id=?", (tid,)).fetchone()
         self.ensure_category_exists(categoria)
         self.conn.execute(
             "UPDATE transactions SET fecha=?, categoria=?, descripcion=?, ingreso=?, gasto=?, mes=?, anio=? WHERE id=?",
             (str(dt), categoria, descripcion, ingreso, gasto, dt.month, dt.year, tid)
         )
+        if old_row and (old_row["anio"], old_row["mes"]) != (dt.year, dt.month):
+            self.sync_carryovers_from(old_row["anio"], old_row["mes"], auto_commit=False)
+        self.sync_carryovers_from(dt.year, dt.month, auto_commit=False)
         self.conn.commit()
 
     def delete_transaction(self, tid):
-        self.conn.execute("DELETE FROM transactions WHERE id=?", (int(tid),))
+        tid = int(tid)
+        old_row = self.conn.execute("SELECT anio, mes FROM transactions WHERE id=?", (tid,)).fetchone()
+        self.conn.execute("DELETE FROM carryover_links WHERE transaction_id=?", (tid,))
+        self.conn.execute("DELETE FROM transactions WHERE id=?", (tid,))
+        if old_row:
+            self.sync_carryovers_from(old_row["anio"], old_row["mes"], auto_commit=False)
         self.conn.commit()
+
+    # === CARRYOVER / SOBRANTE AUTO-SYNC ===
+    def sync_carryovers_from(self, source_anio, source_mes, _visited=None, auto_commit=True):
+        """Recalculates leftover balance of (source_anio, source_mes) and updates any linked next-month carryover transactions."""
+        if _visited is None:
+            _visited = set()
+        key = (int(source_anio), int(source_mes))
+        if key in _visited:
+            return 0
+        _visited.add(key)
+
+        links = self.conn.execute(
+            "SELECT id, target_anio, target_mes, transaction_id FROM carryover_links WHERE source_anio=? AND source_mes=? AND auto_sync=1",
+            (int(source_anio), int(source_mes))
+        ).fetchall()
+        if not links:
+            return 0
+
+        summary = self.get_monthly_summary(int(source_anio), int(source_mes))
+        new_balance = round(max(0.0, float(summary["balance"])), 2)
+
+        updated = 0
+        for lnk in links:
+            tx_exists = self.conn.execute("SELECT id FROM transactions WHERE id=?", (lnk["transaction_id"],)).fetchone()
+            if not tx_exists:
+                self.conn.execute("DELETE FROM carryover_links WHERE id=?", (lnk["id"],))
+                continue
+            self.conn.execute(
+                "UPDATE transactions SET ingreso=? WHERE id=?",
+                (new_balance, lnk["transaction_id"])
+            )
+            self.conn.execute(
+                "UPDATE carryover_links SET updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (lnk["id"],)
+            )
+            updated += 1
+            # Propagate forward if target month itself is carried over to a subsequent month
+            updated += self.sync_carryovers_from(lnk["target_anio"], lnk["target_mes"], _visited=_visited, auto_commit=False)
+
+        if auto_commit:
+            self.conn.commit()
+        return updated
+
+    def apply_carryover(self, source_anio, source_mes, target_anio, target_mes, fecha, categoria, descripcion, monto=None, auto_sync=True):
+        """Creates or updates a carryover transaction from source month to target month and optionally links auto-sync."""
+        source_anio, source_mes = int(source_anio), int(source_mes)
+        target_anio, target_mes = int(target_anio), int(target_mes)
+        if (source_anio, source_mes) == (target_anio, target_mes):
+            raise ValueError("El mes origen y el mes destino no pueden ser el mismo.")
+
+        if isinstance(fecha, str):
+            dt = datetime.strptime(str(fecha)[:10], "%Y-%m-%d").date()
+        else:
+            dt = fecha
+
+        if monto is None:
+            monto = max(0.0, float(self.get_monthly_summary(source_anio, source_mes)["balance"]))
+        monto = round(max(0.0, float(monto)), 2)
+
+        categoria = str(categoria).strip()[:100] or "Ahorro & Sobrante"
+        descripcion = str(descripcion).strip()[:500] or f"Sobrante mes anterior ({source_mes:02d}/{source_anio})"
+        self.ensure_category_exists(categoria)
+
+        existing = self.conn.execute(
+            "SELECT id, transaction_id FROM carryover_links WHERE source_anio=? AND source_mes=? AND target_anio=? AND target_mes=?",
+            (source_anio, source_mes, target_anio, target_mes)
+        ).fetchone()
+
+        action = "created"
+        if existing:
+            tid = existing["transaction_id"]
+            tx_ok = self.conn.execute("SELECT id FROM transactions WHERE id=?", (tid,)).fetchone()
+            if tx_ok:
+                self.conn.execute(
+                    "UPDATE transactions SET fecha=?, categoria=?, descripcion=?, ingreso=?, gasto=0, mes=?, anio=? WHERE id=?",
+                    (str(dt), categoria, descripcion, monto, dt.month, dt.year, tid)
+                )
+                self.conn.execute(
+                    "UPDATE carryover_links SET auto_sync=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (1 if auto_sync else 0, existing["id"])
+                )
+                action = "updated"
+            else:
+                self.conn.execute("DELETE FROM carryover_links WHERE id=?", (existing["id"],))
+                existing = None
+
+        if not existing:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "INSERT INTO transactions (fecha, categoria, descripcion, ingreso, gasto, mes, anio) VALUES (?,?,?,?,?,?,?)",
+                (str(dt), categoria, descripcion, monto, 0.0, dt.month, dt.year)
+            )
+            tid = cursor.lastrowid
+            self.conn.execute(
+                "INSERT INTO carryover_links (source_anio, source_mes, target_anio, target_mes, transaction_id, auto_sync) VALUES (?,?,?,?,?,?)",
+                (source_anio, source_mes, target_anio, target_mes, tid, 1 if auto_sync else 0)
+            )
+
+        self.sync_carryovers_from(target_anio, target_mes, auto_commit=False)
+        self.conn.commit()
+        return tid, monto, action
+
+    def get_linked_carryover_tx_ids(self):
+        """Returns a dict mapping target transaction_id -> (source_anio, source_mes, auto_sync)."""
+        rows = self.conn.execute("SELECT transaction_id, source_anio, source_mes, auto_sync FROM carryover_links").fetchall()
+        return {r["transaction_id"]: (r["source_anio"], r["source_mes"], bool(r["auto_sync"])) for r in rows}
 
     def get_transactions(self, anio=None, mes=None, categoria=None, search=None, limit=500, offset=0, order_by="fecha", order_dir="DESC"):
         # Strict validation of order_by and order_dir against SQL Injection whitelist
@@ -766,6 +901,6 @@ class DatabaseManager:
         self.conn.commit()
 
     def clear_all_data(self):
-        for table in ["transactions", "services", "bank_accounts", "savings", "budget_items", "categories"]:
+        for table in ["carryover_links", "transactions", "services", "bank_accounts", "savings", "budget_items", "categories"]:
             self.conn.execute(f"DELETE FROM {table}")
         self.conn.commit()

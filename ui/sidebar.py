@@ -33,7 +33,7 @@ class Sidebar(ctk.CTkFrame):
         lbl_logo = ctk.CTkLabel(brand_frame, text="🏦 Controlito", font=FONT_TITLE, text_color=curr.get("primary", "#2563eb"))
         lbl_logo.pack(anchor="w")
 
-        lbl_sub = ctk.CTkLabel(brand_frame, text="Gestión Financiera v1.2.1", font=FONT_SMALL, text_color=TEXT_MUTED)
+        lbl_sub = ctk.CTkLabel(brand_frame, text="Gestión Financiera v1.2.2", font=FONT_SMALL, text_color=TEXT_MUTED)
         lbl_sub.pack(anchor="w")
 
         # Mode Selector (Modo Simple vs Modo Data)
