@@ -1,20 +1,19 @@
 """Sidebar navigation menu for Controlito."""
 import customtkinter as ctk
 from ui.theme import (
-    COLOR_PRIMARY, COLOR_PRIMARY_HOVER, BG_SIDEBAR, TEXT_MAIN, TEXT_MUTED,
-    FONT_TITLE, FONT_BODY_BOLD, FONT_SMALL
+    ThemeManager, FONT_TITLE, FONT_BODY_BOLD, FONT_SMALL
 )
-from ui.settings_dialog import SettingsDialog
 
 
 class Sidebar(ctk.CTkFrame):
     def __init__(self, parent, on_navigate, on_import_excel=None, on_toggle_mode=None, on_theme_change=None, initial_theme=None, on_reset_onboarding=None, db=None):
-        super().__init__(parent, fg_color=BG_SIDEBAR, width=220, corner_radius=0)
+        curr = ThemeManager.get_current_theme()
+        super().__init__(parent, fg_color=curr["bg_sidebar"], width=220, corner_radius=0)
         self.on_navigate = on_navigate
         self.on_import_excel = on_import_excel
         self.on_toggle_mode = on_toggle_mode
         self.on_theme_change = on_theme_change
-        self.initial_theme = initial_theme or "💼 Corporate Slate"
+        self.initial_theme = ThemeManager.resolve_theme_name(initial_theme or "☀️ Alabaster Fintech")
         self.on_reset_onboarding = on_reset_onboarding
         self.db = db
         self.buttons = {}
@@ -23,24 +22,31 @@ class Sidebar(ctk.CTkFrame):
         self.build_ui()
 
     def build_ui(self):
-        from ui.theme import ThemeManager
+        for w in self.winfo_children():
+            w.destroy()
+        self.buttons = {}
+
         curr = ThemeManager.get_current_theme()
+        s_text = curr.get("sidebar_text", curr["text_main"])
+        s_muted = curr.get("sidebar_muted", curr["text_muted"])
+        s_card = curr.get("sidebar_card", curr["bg_card"])
+        self.configure(fg_color=curr["bg_sidebar"])
 
         # App branding header
         brand_frame = ctk.CTkFrame(self, fg_color="transparent")
         brand_frame.pack(fill="x", padx=15, pady=(16, 12))
 
-        lbl_logo = ctk.CTkLabel(brand_frame, text="🏦 Controlito", font=FONT_TITLE, text_color=curr.get("primary", "#2563eb"))
+        lbl_logo = ctk.CTkLabel(brand_frame, text="🏦 Controlito", font=FONT_TITLE, text_color=curr["primary"])
         lbl_logo.pack(anchor="w")
 
-        lbl_sub = ctk.CTkLabel(brand_frame, text="Gestión Financiera v1.3.0", font=FONT_SMALL, text_color=TEXT_MUTED)
+        lbl_sub = ctk.CTkLabel(brand_frame, text="Gestión Financiera v1.3.0", font=FONT_SMALL, text_color=s_muted)
         lbl_sub.pack(anchor="w")
 
         # Mode Selector (Modo Simple vs Modo Data)
-        lbl_mode = ctk.CTkLabel(self, text="EXPERIENCIA:", font=("Segoe UI", 8, "bold"), text_color=TEXT_MUTED)
+        lbl_mode = ctk.CTkLabel(self, text="EXPERIENCIA:", font=("Segoe UI", 8, "bold"), text_color=s_muted)
         lbl_mode.pack(anchor="w", padx=15, pady=(0, 2))
 
-        self.mode_var = ctk.StringVar(value="📊 Modo Data")
+        self.mode_var = ctk.StringVar(value="📊 Data")
         self.mode_seg = ctk.CTkSegmentedButton(
             self,
             values=["💬 Simple", "📊 Data"],
@@ -51,7 +57,7 @@ class Sidebar(ctk.CTkFrame):
         self.mode_seg.set("📊 Data")
         self.mode_seg.pack(fill="x", padx=12, pady=(0, 10))
 
-        # Navigation menu items (including Settings as first-class item)
+        # Navigation menu items
         nav_items = [
             ("chat", "💬 Chat Asistente"),
             ("dashboard", "📊 Dashboard"),
@@ -65,6 +71,7 @@ class Sidebar(ctk.CTkFrame):
         ]
 
         for key, label in nav_items:
+            is_act = (key == self.active_tab)
             btn = ctk.CTkButton(
                 self,
                 text=label,
@@ -72,8 +79,8 @@ class Sidebar(ctk.CTkFrame):
                 font=FONT_BODY_BOLD,
                 height=34,
                 corner_radius=8,
-                fg_color=curr["primary"] if key == self.active_tab else "transparent",
-                text_color=curr["text_main"] if key == self.active_tab else curr["text_muted"],
+                fg_color=curr["primary"] if is_act else "transparent",
+                text_color="#ffffff" if is_act else s_muted,
                 hover_color=curr["primary_hover"],
                 command=lambda k=key: self.select_tab(k)
             )
@@ -84,15 +91,14 @@ class Sidebar(ctk.CTkFrame):
         spacer = ctk.CTkFrame(self, fg_color="transparent")
         spacer.pack(fill="both", expand=True)
 
-        # Settings and Utilities section at the bottom
+        # Quick Theme Selector in Sidebar
         bottom_frame = ctk.CTkFrame(self, fg_color="transparent")
         bottom_frame.pack(fill="x", padx=10, pady=(4, 10))
 
-        # Quick Theme Selector in Sidebar
-        theme_box = ctk.CTkFrame(bottom_frame, fg_color=curr["bg_card"], corner_radius=8)
+        theme_box = ctk.CTkFrame(bottom_frame, fg_color=s_card, corner_radius=8)
         theme_box.pack(fill="x", pady=(0, 6))
 
-        lbl_theme = ctk.CTkLabel(theme_box, text="🎨 Tema:", font=("Segoe UI", 8, "bold"), text_color=curr["text_muted"])
+        lbl_theme = ctk.CTkLabel(theme_box, text="🎨 Tema:", font=("Segoe UI", 8, "bold"), text_color=s_muted)
         lbl_theme.pack(anchor="w", padx=10, pady=(4, 1))
 
         self.cb_theme = ctk.CTkComboBox(
@@ -102,24 +108,27 @@ class Sidebar(ctk.CTkFrame):
             height=26,
             command=self._on_theme_selected
         )
-        self.cb_theme.set(self.initial_theme)
+        self.cb_theme.set(ThemeManager._current_theme_name)
         self.cb_theme.pack(fill="x", padx=6, pady=(0, 6))
 
-        # Open Source Privacy badge
         lbl_sec = ctk.CTkLabel(
             bottom_frame,
             text="🔒 100% Local & Open Source",
             font=("Segoe UI", 8),
-            text_color=curr["text_muted"],
+            text_color=s_muted,
             justify="center"
         )
         lbl_sec.pack(pady=(2, 0))
+
+    def apply_theme(self):
+        """Rebuilds sidebar cleanly with the newly selected theme colors."""
+        self.initial_theme = ThemeManager._current_theme_name
+        self.build_ui()
 
     def open_settings_dialog(self):
         self.select_tab("settings")
 
     def _on_theme_selected(self, val):
-        from ui.theme import ThemeManager
         ThemeManager.set_theme(val)
         if self.db:
             self.db.set_setting("theme", val)
@@ -133,11 +142,11 @@ class Sidebar(ctk.CTkFrame):
 
     def select_tab(self, key):
         self.active_tab = key
-        from ui.theme import ThemeManager
         curr = ThemeManager.get_current_theme()
+        s_muted = curr.get("sidebar_muted", curr["text_muted"])
         for k, btn in self.buttons.items():
             if k == key:
-                btn.configure(fg_color=curr["primary"], text_color=curr["text_main"])
+                btn.configure(fg_color=curr["primary"], text_color="#ffffff")
             else:
-                btn.configure(fg_color="transparent", text_color=curr["text_muted"])
+                btn.configure(fg_color="transparent", text_color=s_muted)
         self.on_navigate(key)

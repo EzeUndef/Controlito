@@ -476,7 +476,7 @@ class DashboardView(ctk.CTkFrame):
 
         fig = Figure(figsize=(4.8, 3.2), dpi=90, facecolor=t["chart_bg"])
         ax = fig.add_subplot(111)
-        ax.set_facecolor(t["bg_main"])
+        ax.set_facecolor(t["chart_bg"])
 
         if not yearly:
             msg = f"Sin datos de '{categoria}' en {year}" if categoria else f"Sin datos para el año {year}"

@@ -188,43 +188,54 @@ class SettingsView(ctk.CTkFrame):
 
         lbl_t_desc = ctk.CTkLabel(
             sec_theme,
-            text="Elige el estilo visual corporativo. La tipografía estándar empresarial es Segoe UI / Segoe UI Semibold.",
+            text="Elige entre estilos Claros (Fintech / Minimal), Híbridos o Oscuros. Cambia al instante en toda la aplicación.",
             font=FONT_SMALL,
             text_color=curr["text_muted"]
         )
         lbl_t_desc.pack(anchor="w", padx=20, pady=(0, 12))
 
-        current_theme_name = self.db.get_setting("theme", ThemeManager._current_theme_name) if self.db else ThemeManager._current_theme_name
+        current_theme_name = ThemeManager.resolve_theme_name(
+            self.db.get_setting("theme", ThemeManager._current_theme_name) if self.db else ThemeManager._current_theme_name
+        )
 
         themes_grid = ctk.CTkFrame(sec_theme, fg_color="transparent")
         themes_grid.pack(fill="x", padx=15, pady=(0, 15))
-        themes_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
+        themes_grid.grid_columnconfigure((0, 1, 2), weight=1, uniform="theme_col")
 
         for idx, (theme_name, t_data) in enumerate(THEMES.items()):
-            row = idx // 4
-            col = idx % 4
+            row = idx // 3
+            col = idx % 3
             is_active = (theme_name == current_theme_name)
+            mode_tag = "Claro" if t_data.get("mode") == "light" else "Oscuro"
 
             card = ctk.CTkFrame(
                 themes_grid,
                 fg_color=t_data["bg_main"],
                 border_width=2 if is_active else 1,
                 border_color=curr["primary"] if is_active else t_data["border"],
-                corner_radius=8
+                corner_radius=10
             )
             card.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
+
+            # Color swatch preview strip (sidebar + canvas + accent)
+            strip = ctk.CTkFrame(card, fg_color="transparent", height=10)
+            strip.pack(fill="x", padx=8, pady=(8, 2))
+            ctk.CTkFrame(strip, fg_color=t_data["bg_sidebar"], width=22, height=8, corner_radius=3).pack(side="left", padx=(0, 3))
+            ctk.CTkFrame(strip, fg_color=t_data["bg_card"], width=22, height=8, corner_radius=3, border_width=1, border_color=t_data["border"]).pack(side="left", padx=(0, 3))
+            ctk.CTkFrame(strip, fg_color=t_data["primary"], width=22, height=8, corner_radius=3).pack(side="left")
+            ctk.CTkLabel(strip, text=mode_tag, font=("Segoe UI", 8), text_color=t_data["text_muted"]).pack(side="right")
 
             btn = ctk.CTkButton(
                 card,
                 text=f"{'✓ ' if is_active else ''}{theme_name}",
                 font=FONT_BODY_BOLD,
-                height=38,
+                height=34,
                 fg_color="transparent",
                 hover_color=t_data["bg_card"],
                 text_color=t_data["text_main"],
                 command=lambda name=theme_name: self._apply_theme(name)
             )
-            btn.pack(fill="both", expand=True, padx=4, pady=4)
+            btn.pack(fill="both", expand=True, padx=4, pady=(0, 6))
 
         # =========================================================================
         # SECCIÓN 4: 💵 COTIZACIÓN DÓLAR PREFERIDA

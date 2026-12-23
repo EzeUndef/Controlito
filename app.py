@@ -41,9 +41,9 @@ class ControlitoApp(ctk.CTk):
         # Database initialization
         self.db = DatabaseManager(db_path)
 
-        # Load saved theme preference
-        from ui.theme import ThemeManager, BG_MAIN, BG_SIDEBAR
-        saved_theme = self.db.get_setting("theme", "💼 Corporate Slate")
+        # Load saved theme preference BEFORE building sidebar/views
+        from ui.theme import ThemeManager
+        saved_theme = ThemeManager.resolve_theme_name(self.db.get_setting("theme", "☀️ Alabaster Fintech"))
         ThemeManager.set_theme(saved_theme)
 
         # Layout: Sidebar on left, Content on right
@@ -150,17 +150,13 @@ class ControlitoApp(ctk.CTk):
 
     def handle_theme_changed(self, theme_name):
         from ui.theme import ThemeManager, configure_treeview_style
-        self.db.set_setting("theme", theme_name)
+        resolved = ThemeManager.resolve_theme_name(theme_name)
+        ThemeManager.set_theme(resolved)
+        self.db.set_setting("theme", resolved)
         curr = ThemeManager.get_current_theme()
         configure_treeview_style(curr)
-        self.sidebar.configure(fg_color=curr["bg_sidebar"])
         self.content_area.configure(fg_color=curr["bg_main"])
-        # Update sidebar buttons colors
-        for k, btn in self.sidebar.buttons.items():
-            if k == self.sidebar.active_tab:
-                btn.configure(fg_color=curr["primary"], text_color=curr["text_main"], hover_color=curr["primary_hover"])
-            else:
-                btn.configure(fg_color="transparent", text_color=curr["text_muted"], hover_color=curr["primary_hover"])
+        self.sidebar.apply_theme()
         # Reload current view with the new theme colors
         active_key = self.current_view_key
         self.current_view_key = None

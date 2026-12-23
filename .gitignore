@@ -29,6 +29,7 @@ dist/
 dist_installer/
 build/
 *.spec
+rust_prototype/target/
 
 # IDEs & OS files
 .vscode/

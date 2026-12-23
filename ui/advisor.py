@@ -4,8 +4,8 @@ from tkinter import messagebox
 from utils.helpers import format_currency
 from ui.theme import (
     COLOR_PRIMARY, COLOR_SUCCESS, COLOR_DANGER, COLOR_WARNING, COLOR_PURPLE,
-    BG_CARD, BG_MAIN, TEXT_MAIN, TEXT_MUTED, FONT_TITLE, FONT_HEADER,
-    FONT_BODY, FONT_BODY_BOLD, FONT_SMALL
+    BG_CARD, BG_CARD_ALT, BG_MAIN, TEXT_MAIN, TEXT_MUTED, TEXT_ACCENT,
+    FONT_TITLE, FONT_HEADER, FONT_BODY, FONT_BODY_BOLD, FONT_SMALL
 )
 
 
@@ -50,13 +50,13 @@ class AdvisorView(ctk.CTkFrame):
         container.pack(fill="both", expand=True, padx=10, pady=10)
 
         # Intro Card
-        banner = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=10)
+        banner = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=10)
         banner.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(
             banner,
             text="🕵️‍♂️ Detector de Fugas y Gastos Hormiga",
             font=FONT_HEADER,
-            text_color="#38bdf8"
+            text_color=TEXT_ACCENT
         ).pack(anchor="w", padx=15, pady=(10, 2))
         ctk.CTkLabel(
             banner,
@@ -93,7 +93,7 @@ class AdvisorView(ctk.CTkFrame):
         total_anual_potencial = 0.0
 
         for r in repetitivos:
-            card = ctk.CTkFrame(self.detective_results, fg_color="#1e293b", corner_radius=8)
+            card = ctk.CTkFrame(self.detective_results, fg_color=BG_CARD, corner_radius=8)
             card.pack(fill="x", pady=4)
 
             veces = r["veces"]
@@ -115,7 +115,7 @@ class AdvisorView(ctk.CTkFrame):
             ctk.CTkLabel(right, text=f"Gasto Acumulado: {format_currency(total)}", font=FONT_BODY_BOLD, text_color=COLOR_DANGER).pack(anchor="e")
             ctk.CTkLabel(right, text=f"Impacto Anual Proyectado: {format_currency(anual_estimado)}", font=FONT_SMALL, text_color=COLOR_WARNING).pack(anchor="e")
 
-        summary_box = ctk.CTkFrame(self.detective_results, fg_color="#0f172a", corner_radius=10)
+        summary_box = ctk.CTkFrame(self.detective_results, fg_color=BG_CARD_ALT, corner_radius=10)
         summary_box.pack(fill="x", pady=15)
         ctk.CTkLabel(
             summary_box,
@@ -140,7 +140,7 @@ class AdvisorView(ctk.CTkFrame):
         ).pack(anchor="w", pady=(0, 10))
 
         # Calculator form
-        form = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=10)
+        form = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=10)
         form.pack(fill="x", pady=5)
         form.grid_columnconfigure((0, 1, 2), weight=1)
 
@@ -218,7 +218,7 @@ class AdvisorView(ctk.CTkFrame):
         )
 
     def _create_method_card(self, parent, col, title, sub, meses, desc, color):
-        card = ctk.CTkFrame(parent, fg_color="#1e293b", corner_radius=10)
+        card = ctk.CTkFrame(parent, fg_color=BG_CARD, corner_radius=10)
         card.grid(row=0, column=col, sticky="nsew", padx=6, pady=5)
 
         ctk.CTkLabel(card, text=title, font=FONT_BODY_BOLD, text_color=color).pack(anchor="w", padx=12, pady=(12, 2))
@@ -258,9 +258,9 @@ class AdvisorView(ctk.CTkFrame):
         self._create_50_card(cards_frame, 2, "20% Ahorro & Deuda", format_currency(p20), "Fondo de emergencia, Ahorro en USD, Pago acelerado.", "#10b981")
 
         # 5 polite refusal scripts requested by user
-        box_scripts = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=10)
+        box_scripts = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=10)
         box_scripts.pack(fill="x", pady=15)
-        ctk.CTkLabel(box_scripts, text="💬 5 Respuestas Amables para Rechazar Gastos Fuera de Presupuesto:", font=FONT_HEADER, text_color="#38bdf8").pack(anchor="w", padx=15, pady=(12, 6))
+        ctk.CTkLabel(box_scripts, text="💬 5 Respuestas Amables para Rechazar Gastos Fuera de Presupuesto:", font=FONT_HEADER, text_color=TEXT_ACCENT).pack(anchor="w", padx=15, pady=(12, 6))
         
         scripts = [
             "1. '¡Me encantaría sumarme, pero este mes ya alcancé el tope de mi presupuesto para salidas. ¿Lo dejamos para el próximo?'",
@@ -274,7 +274,7 @@ class AdvisorView(ctk.CTkFrame):
         ctk.CTkLabel(box_scripts, text="", height=8).pack()
 
         # Routine 15 mins
-        box_routine = ctk.CTkFrame(container, fg_color="#0f172a", corner_radius=10)
+        box_routine = ctk.CTkFrame(container, fg_color=BG_CARD_ALT, corner_radius=10)
         box_routine.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(box_routine, text="⏱️ Rutina Semanal de 15 Minutos:", font=FONT_BODY_BOLD, text_color=COLOR_SUCCESS).pack(anchor="w", padx=15, pady=(10, 4))
         ctk.CTkLabel(
@@ -286,7 +286,7 @@ class AdvisorView(ctk.CTkFrame):
         ).pack(anchor="w", padx=15, pady=(0, 10))
 
     def _create_50_card(self, parent, col, title, amount, desc, color):
-        card = ctk.CTkFrame(parent, fg_color="#1e293b", corner_radius=10)
+        card = ctk.CTkFrame(parent, fg_color=BG_CARD, corner_radius=10)
         card.grid(row=0, column=col, sticky="nsew", padx=6, pady=5)
         ctk.CTkLabel(card, text=title, font=FONT_HEADER, text_color=color).pack(anchor="w", padx=12, pady=(10, 2))
         ctk.CTkLabel(card, text=amount, font=("Segoe UI", 18, "bold"), text_color=TEXT_MAIN).pack(anchor="w", padx=12, pady=(0, 4))
@@ -316,7 +316,7 @@ class AdvisorView(ctk.CTkFrame):
         ]
 
         for title, riesgo, cap, tiempo, potencial, habs in alternatives:
-            card = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=10)
+            card = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=10)
             card.pack(fill="x", pady=5)
 
             ctk.CTkLabel(card, text=title, font=FONT_BODY_BOLD, text_color=COLOR_PRIMARY).pack(anchor="w", padx=12, pady=(8, 2))
@@ -341,7 +341,7 @@ class AdvisorView(ctk.CTkFrame):
         ]
 
         for title, desc in habits:
-            card = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=8)
+            card = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=8)
             card.pack(fill="x", pady=4)
             ctk.CTkLabel(card, text=title, font=FONT_BODY_BOLD, text_color=COLOR_SUCCESS).pack(anchor="w", padx=12, pady=(8, 2))
             ctk.CTkLabel(card, text=desc, font=FONT_BODY, text_color=TEXT_MUTED, wraplength=780, justify="left").pack(anchor="w", padx=12, pady=(0, 8))
@@ -368,7 +368,7 @@ class AdvisorView(ctk.CTkFrame):
         ]
 
         for title, desc in steps:
-            card = ctk.CTkFrame(container, fg_color="#1e293b", corner_radius=10)
+            card = ctk.CTkFrame(container, fg_color=BG_CARD, corner_radius=10)
             card.pack(fill="x", pady=6)
-            ctk.CTkLabel(card, text=f"🛡️ {title}", font=FONT_BODY_BOLD, text_color="#38bdf8").pack(anchor="w", padx=15, pady=(10, 3))
+            ctk.CTkLabel(card, text=f"🛡️ {title}", font=FONT_BODY_BOLD, text_color=TEXT_ACCENT).pack(anchor="w", padx=15, pady=(10, 3))
             ctk.CTkLabel(card, text=desc, font=FONT_BODY, text_color=TEXT_MAIN, wraplength=780, justify="left").pack(anchor="w", padx=15, pady=(0, 10))

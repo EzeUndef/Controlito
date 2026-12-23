@@ -12,10 +12,10 @@ OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download/OllamaSetup.exe"
 
 RECOMMENDED_MODELS = [
-    ("llama3.2:3b", "Llama 3.2 (3B • ~2.0 GB) — Equilibrado en español (Recomendado)"),
-    ("qwen2.5:3b", "Qwen 2.5 (3B • ~1.9 GB) — Muy bueno con números y tablas"),
-    ("llama3.2:1b", "Llama 3.2 (1B • ~1.3 GB) — Ultra rápido para PCs con poca RAM"),
-    ("gemma3:4b", "Gemma 3 (4B • ~3.3 GB) — Alta calidad (requiere 8+ GB RAM)"),
+    ("llama3.2:1b", "Llama 3.2 (1B • ~1.3 GB) — Rápido en PCs estándar / 8 GB RAM (Recomendado)"),
+    ("qwen2.5:1.5b", "Qwen 2.5 (1.5B • ~1.0 GB) — Ligero y preciso con números"),
+    ("llama3.2:3b", "Llama 3.2 (3B • ~2.0 GB) — Mayor detalle (16 GB RAM / GPU)"),
+    ("qwen2.5:3b", "Qwen 2.5 (3B • ~1.9 GB) — Avanzado con tablas (16 GB RAM / GPU)"),
 ]
 
 
@@ -39,7 +39,7 @@ def is_ollama_installed():
     return find_ollama_executable() is not None
 
 
-def is_ollama_running(timeout=2):
+def is_ollama_running(timeout=0.5):
     """Checks if Ollama local server is responding at 127.0.0.1:11434."""
     try:
         req = urllib.request.Request(f"{OLLAMA_BASE_URL}/api/tags")
@@ -51,13 +51,13 @@ def is_ollama_running(timeout=2):
 
 def start_ollama_server():
     """Attempts to start Ollama background daemon cleanly on Windows without console flash."""
-    if is_ollama_running():
+    if is_ollama_running(timeout=0.4):
         return True
     exe = find_ollama_executable()
     if not exe:
         return False
     try:
-        creationflags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+        creationflags = (0x08000000 | 0x00000200) if os.name == "nt" else 0  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
         subprocess.Popen(
             [exe, "serve"],
             stdout=subprocess.DEVNULL,
@@ -66,13 +66,13 @@ def start_ollama_server():
         )
         # Wait briefly for server startup
         import time
-        for _ in range(10):
-            if is_ollama_running(timeout=1):
+        for _ in range(12):
+            if is_ollama_running(timeout=0.4):
                 return True
-            time.sleep(0.5)
+            time.sleep(0.35)
     except Exception:
         pass
-    return is_ollama_running()
+    return is_ollama_running(timeout=0.4)
 
 
 def list_installed_models(timeout=3):
@@ -186,9 +186,9 @@ def pull_model(model_name, progress_callback=None):
 
 
 def build_financial_context(db):
-    """Builds an accurate, compact financial snapshot from SQLite for Ollama."""
+    """Builds an ultra-compact, accurate financial snapshot from SQLite for fast local Ollama inference."""
     now = datetime.now()
-    lines = [f"FECHA ACTUAL: {now.strftime('%Y-%m-%d')} ({mes_nombre(now.month)} {now.year})"]
+    lines = [f"HOY: {now.strftime('%Y-%m-%d')} ({mes_nombre(now.month)} {now.year})"]
 
     months = db.conn.execute("""
         SELECT anio, mes, COALESCE(SUM(ingreso),0) as ing, COALESCE(SUM(gasto),0) as gas
@@ -196,11 +196,11 @@ def build_financial_context(db):
         GROUP BY anio, mes
         HAVING ing > 0 OR gas > 0
         ORDER BY anio DESC, mes DESC
-        LIMIT 8
+        LIMIT 5
     """).fetchall()
 
     if months:
-        lines.append("\nRESUMEN MENSUAL (últimos meses):")
+        lines.append("\nRESUMEN MENSUAL (exacto):")
         for m in months:
             bal = m["ing"] - m["gas"]
             lines.append(
@@ -210,56 +210,43 @@ def build_financial_context(db):
 
     curr_cats = db.get_category_summary(now.year, now.month)
     if curr_cats:
-        lines.append(f"\nCATEGORÍAS DE {mes_nombre(now.month).upper()} {now.year}:")
-        for c in curr_cats:
+        lines.append(f"\nTOP CATEGORÍAS {mes_nombre(now.month).upper()} {now.year}:")
+        for c in curr_cats[:6]:
             if c["gasto"] > 0 or c["ingreso"] > 0:
                 lines.append(f"- {c['categoria']}: Gasto {format_currency(c['gasto'])} | Ingreso {format_currency(c['ingreso'])}")
 
-    prev_info = db.get_previous_month_balance(now.year, now.month)
-    prev_cats = db.get_category_summary(prev_info["anio"], prev_info["mes"])
-    if prev_cats:
-        lines.append(f"\nCATEGORÍAS DE {mes_nombre(prev_info['mes']).upper()} {prev_info['anio']}:")
-        for c in prev_cats[:10]:
-            if c["gasto"] > 0 or c["ingreso"] > 0:
-                lines.append(f"- {c['categoria']}: Gasto {format_currency(c['gasto'])} | Ingreso {format_currency(c['ingreso'])}")
-
-    all_cats = db.get_available_categories()
-    if all_cats:
-        lines.append(f"\nCATEGORÍAS REGISTRADAS: {', '.join(all_cats)}")
-
-    recent_tx = db.get_transactions(limit=35, order_by="fecha", order_dir="DESC")
+    recent_tx = db.get_transactions(limit=10, order_by="fecha", order_dir="DESC")
     if recent_tx:
-        lines.append("\nÚLTIMOS 35 MOVIMIENTOS:")
+        lines.append("\nÚLTIMOS 10 MOVIMIENTOS:")
         for r in recent_tx:
             desc = r["descripcion"] or "-"
-            lines.append(
-                f"- {r['fecha']} | {r['categoria']} | {desc} | Ing: {format_currency(r['ingreso'])} | Gas: {format_currency(r['gasto'])}"
-            )
+            parts = []
+            if r["ingreso"] > 0:
+                parts.append(f"INGRESO {format_currency(r['ingreso'])}")
+            if r["gasto"] > 0:
+                parts.append(f"GASTO {format_currency(r['gasto'])}")
+            monto_txt = " / ".join(parts) if parts else "$0"
+            lines.append(f"- {r['fecha']} | {monto_txt} | {r['categoria']} | {desc}")
 
     services = db.get_services()
     if services:
-        lines.append("\nSERVICIOS DEL HOGAR (últimos 4 meses):")
-        for s in services[-4:]:
-            personas = s["personas"] if "personas" in s.keys() and s["personas"] else 4
-            tot = s["total_con_luz"] or 0.0
-            lines.append(
-                f"- {s['mes']} {s['anio']}: Total {format_currency(tot)} "
-                f"(Gas {format_currency(s['gas'])}, Agua {format_currency(s['agua'])}, "
-                f"Luz {format_currency(s['luz'])}, Cable {format_currency(s['cable'])}) | "
-                f"Dividido entre {personas}: {format_currency(tot / max(1, personas))} c/u"
-            )
+        s = services[-1]
+        personas = s["personas"] if "personas" in s.keys() and s["personas"] else 4
+        tot = s["total_con_luz"] or 0.0
+        lines.append(
+            f"\nÚLTIMO SERVICIO ({s['mes']} {s['anio']}): Total {format_currency(tot)} "
+            f"(Dividido {personas} personas: {format_currency(tot / max(1, personas))} c/u)"
+        )
 
     savings = db.get_savings()
     if savings:
-        lines.append("\nAHORROS Y COTIZACIONES:")
-        for sv in savings:
-            sym = "USD" if sv["moneda"] == "USD" else "$"
-            lines.append(f"- {sv['concepto']}: {sym} {sv['monto']:,.2f}")
+        usd_tot = sum(sv["monto"] for sv in savings if sv["moneda"] == "USD" and "gasto" not in sv["concepto"].lower())
+        lines.append(f"\nAHORROS USD DISPONIBLES: USD {usd_tot:,.2f}")
 
     return "\n".join(lines)
 
 
-def ask_ollama(model, messages_history, db, timeout=90):
+def ask_ollama(model, messages_history, db=None, timeout=120, verified_facts=None, context_text=None):
     """Queries local Ollama /api/chat endpoint with SQLite financial context."""
     if not start_ollama_server():
         return False, "Ollama no está corriendo en este equipo."
@@ -267,23 +254,23 @@ def ask_ollama(model, messages_history, db, timeout=90):
     installed = list_installed_models()
     chosen = (model or "").strip()
     if not chosen or (installed and chosen not in installed):
-        chosen = installed[0] if installed else "llama3.2:3b"
+        chosen = "llama3.2:1b" if "llama3.2:1b" in installed else (installed[0] if installed else "llama3.2:1b")
 
-    context_text = build_financial_context(db)
+    if context_text is None and db is not None:
+        context_text = build_financial_context(db)
+    context_text = context_text or ""
+    facts_block = f"\n\n=== DATOS VERIFICADOS PARA ESTA CONSULTA ===\n{verified_facts}" if verified_facts else ""
     system_prompt = (
-        "Eres Controlito AI, un asesor financiero personal experto ejecutándose 100% local en la PC del usuario.\n"
-        "Responde siempre en español argentino claro, conciso y profesional (tratando de vos al usuario).\n"
-        "Usa EXCLUSIVAMENTE los datos reales provistos abajo para responder cifras, fechas, categorías y saldos. "
-        "No inventes datos que no estén en la lista.\n"
-        "IMPORTANTE DE FORMATO: La ventana donde se muestra tu respuesta es texto plano sin renderizador Markdown, "
-        "así que NO uses asteriscos dobles (**), ni almohadillas (###), ni tablas con barras (| --- |). "
-        "Usa viñetas con '•' y saltos de línea claros.\n\n"
-        "=== DATOS FINANCIEROS DEL USUARIO ===\n"
-        f"{context_text}"
+        "Eres Controlito AI, un asesor financiero personal 100% local en la PC del usuario.\n"
+        "Responde en español argentino claro, breve y directo (tratando de vos).\n"
+        "Usa EXCLUSIVAMENTE las cifras exactas provistas abajo sin inventar ni recalcular otros números.\n"
+        "Formato: texto plano SIN Markdown (NO uses ** ni ###). Usa viñetas con '•'.\n\n"
+        "=== RESUMEN FINANCIERO REAL ===\n"
+        f"{context_text}{facts_block}"
     )
 
     chat_messages = [{"role": "system", "content": system_prompt}]
-    for msg in messages_history[-8:]:
+    for msg in messages_history[-4:]:
         role = msg.get("role", "user")
         if role in ("user", "assistant") and msg.get("content"):
             chat_messages.append({"role": role, "content": msg["content"]})
@@ -292,8 +279,11 @@ def ask_ollama(model, messages_history, db, timeout=90):
         "model": chosen,
         "messages": chat_messages,
         "stream": False,
+        "keep_alive": "10m",
         "options": {
-            "temperature": 0.2
+            "temperature": 0.2,
+            "num_ctx": 1536,
+            "num_predict": 300
         }
     }
 

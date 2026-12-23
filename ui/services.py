@@ -45,7 +45,7 @@ class ServicesView(ctk.CTkFrame):
 
         lbl_sub = ctk.CTkLabel(
             title_box,
-            text="Control mensual de servicios y cuotas individuales adaptables por mes.",
+            text="Control mensual de servicios y cuotas por persona: sin Luz (Gas+Agua+Cable) y con Luz (Gas+Agua+Luz+Cable).",
             font=FONT_SMALL,
             text_color=curr["text_muted"]
         )
@@ -99,7 +99,7 @@ class ServicesView(ctk.CTkFrame):
         table_container.pack(fill="both", expand=True, padx=20, pady=5)
 
         # Treeview Columns
-        cols = ("id", "mes", "gas", "agua", "luz", "cable", "total_sin", "total_con", "personas", "cuota_persona")
+        cols = ("id", "mes", "gas", "agua", "luz", "cable", "total_sin", "total_con", "personas", "cuota_sin", "cuota_con")
         self.tree = ttk.Treeview(
             table_container,
             columns=cols,
@@ -115,22 +115,24 @@ class ServicesView(ctk.CTkFrame):
         self.tree.heading("agua", text="💧 Agua ($)")
         self.tree.heading("luz", text="💡 Luz ($)")
         self.tree.heading("cable", text="📡 Cable / Wi-Fi")
-        self.tree.heading("total_sin", text="Total sin Luz")
-        self.tree.heading("total_con", text="Total Hogar")
-        self.tree.heading("personas", text="👥 Personas")
-        self.tree.heading("cuota_persona", text="💰 Cuota x Persona")
+        self.tree.heading("total_sin", text="Total s/ Luz (G+A+C)")
+        self.tree.heading("total_con", text="Total c/ Luz (Todos)")
+        self.tree.heading("personas", text="👥 Pers.")
+        self.tree.heading("cuota_sin", text="💳 Cuota x Pers. s/ Luz")
+        self.tree.heading("cuota_con", text="💡 Cuota x Pers. c/ Luz")
 
         # Column widths & alignments
-        self.tree.column("id", width=40, anchor="center")
-        self.tree.column("mes", width=110, anchor="w")
-        self.tree.column("gas", width=95, anchor="e")
-        self.tree.column("agua", width=95, anchor="e")
-        self.tree.column("luz", width=100, anchor="e")
-        self.tree.column("cable", width=100, anchor="e")
-        self.tree.column("total_sin", width=105, anchor="e")
-        self.tree.column("total_con", width=115, anchor="e")
-        self.tree.column("personas", width=90, anchor="center")
-        self.tree.column("cuota_persona", width=130, anchor="e")
+        self.tree.column("id", width=36, anchor="center")
+        self.tree.column("mes", width=95, anchor="w")
+        self.tree.column("gas", width=88, anchor="e")
+        self.tree.column("agua", width=88, anchor="e")
+        self.tree.column("luz", width=92, anchor="e")
+        self.tree.column("cable", width=95, anchor="e")
+        self.tree.column("total_sin", width=130, anchor="e")
+        self.tree.column("total_con", width=128, anchor="e")
+        self.tree.column("personas", width=65, anchor="center")
+        self.tree.column("cuota_sin", width=142, anchor="e")
+        self.tree.column("cuota_con", width=142, anchor="e")
 
         # Scrollbar styled cleanly
         scrollbar = ttk.Scrollbar(table_container, orient="vertical", command=self.tree.yview)
@@ -224,7 +226,8 @@ class ServicesView(ctk.CTkFrame):
         rows = self.db.get_services(self.selected_year)
 
         total_anual = 0.0
-        cuotas_totales = 0.0
+        cuotas_con_totales = 0.0
+        cuotas_sin_totales = 0.0
         meses_con_monto = 0
         max_monto = -1
         mes_pico_nombre = "—"
@@ -236,11 +239,13 @@ class ServicesView(ctk.CTkFrame):
 
             # Per-month adaptable personas!
             personas_mes = int(r["personas"]) if r["personas"] and r["personas"] > 0 else 4
-            cuota_mes = con_luz / personas_mes if personas_mes > 0 else con_luz
+            cuota_sin_mes = sin_luz / personas_mes if personas_mes > 0 else sin_luz
+            cuota_con_mes = con_luz / personas_mes if personas_mes > 0 else con_luz
 
             if con_luz > 0:
                 meses_con_monto += 1
-                cuotas_totales += cuota_mes
+                cuotas_con_totales += cuota_con_mes
+                cuotas_sin_totales += cuota_sin_mes
                 if con_luz > max_monto:
                     max_monto = con_luz
                     mes_pico_nombre = f"{r['mes']} ({format_currency(con_luz)})"
@@ -260,13 +265,18 @@ class ServicesView(ctk.CTkFrame):
                 format_currency(sin_luz),
                 format_currency(con_luz),
                 f"👥 {personas_mes}",
-                format_currency(cuota_mes),
+                format_currency(cuota_sin_mes),
+                format_currency(cuota_con_mes),
             ), tags=(tag,))
 
         # Update KPI cards
         self.kpi_total_anual.configure(text=format_currency(total_anual))
-        prom_cuota = (cuotas_totales / meses_con_monto) if meses_con_monto > 0 else 0
-        self.kpi_cuota_promedio.configure(text=format_currency(prom_cuota))
+        prom_cuota_con = (cuotas_con_totales / meses_con_monto) if meses_con_monto > 0 else 0
+        prom_cuota_sin = (cuotas_sin_totales / meses_con_monto) if meses_con_monto > 0 else 0
+        self.kpi_cuota_promedio.configure(
+            text=f"c/ Luz: {format_currency(prom_cuota_con)}  |  s/ Luz: {format_currency(prom_cuota_sin)}",
+            font=("Bahnschrift", 13, "bold")
+        )
         self.kpi_mes_pico.configure(text=mes_pico_nombre)
         self.kpi_meses_cargados.configure(text=f"{len(rows)} meses ({meses_con_monto} activos)")
 

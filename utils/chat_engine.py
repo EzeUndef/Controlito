@@ -33,6 +33,27 @@ class FinancialChatEngine:
     def __init__(self, db):
         self.db = db
 
+    def process_query_with_confidence(self, query):
+        """Returns (reply_text, is_confident_exact_lookup)."""
+        q = _strip_accents(str(query).strip())
+        if not q:
+            return self._help_message(), False
+
+        # Open-ended advisory/analysis queries should route to Ollama when available
+        ai_triggers = [
+            "analiza", "analizame", "analisis", "consejo", "consejos",
+            "recomienda", "recomendame", "recomendacion", "estrategia",
+            "plan", "conviene", "opinas", "ayudame", "explica", "explicame",
+            "ollama", "oportunidad", "mejora", "recortar", "ahorrar mas"
+        ]
+        wants_ai = any(kw in q for kw in ai_triggers)
+
+        reply = self.process_query(query)
+        is_help = reply.startswith("🤖 No entendí")
+        if is_help or wants_ai:
+            return ("" if is_help else reply), False
+        return reply, True
+
     def process_query(self, query):
         q_raw = str(query).strip()
         q = _strip_accents(q_raw)

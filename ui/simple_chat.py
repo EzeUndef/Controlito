@@ -1,5 +1,6 @@
 """Simple Mode view: Natural language conversational chat powered 100% locally by Ollama."""
 import re
+import queue
 import threading
 import customtkinter as ctk
 from tkinter import messagebox
@@ -7,7 +8,7 @@ from utils.chat_engine import FinancialChatEngine
 from utils.ollama_client import (
     RECOMMENDED_MODELS, is_ollama_installed, is_ollama_running,
     start_ollama_server, list_installed_models, install_ollama_windows,
-    pull_model, ask_ollama
+    pull_model, ask_ollama, build_financial_context
 )
 from ui.theme import (
     ThemeManager, COLOR_PRIMARY, COLOR_PRIMARY_HOVER, COLOR_SUCCESS, COLOR_DANGER,
@@ -36,10 +37,29 @@ class SimpleChatView(ctk.CTkFrame):
         self._is_busy = False
         self._ollama_ready = False
         self._active_model = None
+        self._ui_queue = queue.Queue()
 
         self.build_ui()
+        self.after(80, self._drain_ui_queue)
         self.after(150, self._check_ollama_background)
         self.after(200, self.post_welcome_message)
+
+    def _drain_ui_queue(self):
+        """Drains thread-safe UI callbacks onto the Tk main loop (required in Python 3.15 / Tcl 9)."""
+        try:
+            while True:
+                fn = self._ui_queue.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    pass
+        except queue.Empty:
+            pass
+        try:
+            if self.winfo_exists():
+                self.after(80, self._drain_ui_queue)
+        except Exception:
+            pass
 
     def build_ui(self):
         curr = ThemeManager.get_current_theme()
@@ -96,7 +116,9 @@ class SimpleChatView(ctk.CTkFrame):
         # Chat stream scrollable frame
         self.chat_scroll = ctk.CTkScrollableFrame(
             self,
-            fg_color=curr.get("bg_sidebar", "#070a12"),
+            fg_color=curr.get("bg_card_alt", curr["bg_card"]),
+            border_width=1,
+            border_color=curr["border"],
             corner_radius=12
         )
         self.chat_scroll.pack(fill="both", expand=True, padx=25, pady=(4, 8))
@@ -160,6 +182,8 @@ class SimpleChatView(ctk.CTkFrame):
 
     def _check_ollama_background(self):
         """Non-blocking background check of Ollama status & installed models."""
+        saved_model = self.db.get_setting("ollama_model", "") if self.db else ""
+
         def _worker():
             installed_exe = is_ollama_installed()
             running = is_ollama_running(timeout=1.5)
@@ -167,14 +191,18 @@ class SimpleChatView(ctk.CTkFrame):
                 running = start_ollama_server()
             models = list_installed_models() if running else []
 
-            saved_model = self.db.get_setting("ollama_model", "") if self.db else ""
-            chosen = saved_model if saved_model in models else (models[0] if models else None)
+            if saved_model in models:
+                chosen = saved_model
+            elif "llama3.2:1b" in models:
+                chosen = "llama3.2:1b"
+            else:
+                chosen = models[0] if models else None
 
             def _apply():
                 self._update_ollama_badge(installed_exe, running, models, chosen)
 
             try:
-                self.after(0, _apply)
+                self._ui_queue.put(_apply)
             except Exception:
                 pass
 
@@ -246,8 +274,16 @@ class SimpleChatView(ctk.CTkFrame):
         self.add_chat_bubble(msg, is_user=True)
         self.chat_history.append({"role": "user", "content": msg})
 
+        reply_exact, is_confident = self.engine.process_query_with_confidence(msg)
+
         if self._ollama_ready and self._active_model:
-            self._process_ollama_reply(msg)
+            if is_confident:
+                # Instant 100% accurate SQLite calculation + optional button to ask Ollama for AI commentary
+                self.chat_history.append({"role": "assistant", "content": reply_exact})
+                self.add_chat_bubble(reply_exact, is_user=False, exact_context=(msg, reply_exact))
+            else:
+                # Open-ended / advisory query -> let local Ollama answer with verified SQLite facts
+                self._process_ollama_reply(msg, verified_facts=reply_exact or None)
         else:
             self.after(80, lambda: self._process_local_reply(msg))
 
@@ -256,20 +292,24 @@ class SimpleChatView(ctk.CTkFrame):
         self.chat_history.append({"role": "assistant", "content": reply})
         self.add_chat_bubble(reply, is_user=False)
 
-    def _process_ollama_reply(self, user_msg):
+    def _process_ollama_reply(self, user_msg, verified_facts=None):
         model = self._active_model
         self._is_busy = True
         self.btn_send.configure(state="disabled", text="⏳...")
 
         _, loading_lbl = self.add_chat_bubble(
-            f"🦙 Pensando localmente con Ollama ({model})...",
+            f"🦙 Analizando localmente con Ollama ({model})...",
             is_user=False,
             return_label=True
         )
         history_snapshot = list(self.chat_history)
+        context_snapshot = build_financial_context(self.db)
 
         def _worker():
-            ok, reply = ask_ollama(model, history_snapshot, self.db)
+            ok, reply = ask_ollama(
+                model, history_snapshot, db=None,
+                verified_facts=verified_facts, context_text=context_snapshot
+            )
 
             def _finish():
                 self._is_busy = False
@@ -278,7 +318,7 @@ class SimpleChatView(ctk.CTkFrame):
                     self.chat_history.append({"role": "assistant", "content": reply})
                     loading_lbl.configure(text=_clean_display_text(reply))
                 else:
-                    local_reply = self.engine.process_query(user_msg)
+                    local_reply = verified_facts or self.engine.process_query(user_msg)
                     combined = (
                         f"⚠️ Aviso de Ollama ({reply})\n\n"
                         f"--- Respuesta rápida del Motor Interno ---\n{local_reply}"
@@ -286,7 +326,7 @@ class SimpleChatView(ctk.CTkFrame):
                     loading_lbl.configure(text=_clean_display_text(combined))
                 self.after(50, lambda: self.chat_scroll._parent_canvas.yview_moveto(1.0))
 
-            self.after(0, _finish)
+            self._ui_queue.put(_finish)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -439,7 +479,7 @@ class SimpleChatView(ctk.CTkFrame):
 
             def _worker():
                 ok, msg = install_ollama_windows(
-                    progress_callback=lambda t: self.after(0, lambda m=t: lbl_progress.configure(text=m))
+                    progress_callback=lambda t: self._ui_queue.put(lambda m=t: lbl_progress.configure(text=m))
                 )
 
                 def _done():
@@ -449,7 +489,7 @@ class SimpleChatView(ctk.CTkFrame):
                     lbl_progress.configure(text=("✅ " if ok else "❌ ") + msg)
                     refresh_dialog_state()
 
-                self.after(0, _done)
+                self._ui_queue.put(_done)
 
             threading.Thread(target=_worker, daemon=True).start()
 
@@ -460,12 +500,12 @@ class SimpleChatView(ctk.CTkFrame):
                 def _done():
                     lbl_progress.configure(text="🟢 Servicio Ollama iniciado." if ok else "❌ No se pudo iniciar Ollama.")
                     refresh_dialog_state()
-                self.after(0, _done)
+                self._ui_queue.put(_done)
             threading.Thread(target=_worker, daemon=True).start()
 
         def do_pull_model():
             sel_desc = cb_download.get()
-            model_name = rec_map.get(sel_desc, "llama3.2:3b")
+            model_name = rec_map.get(sel_desc, "llama3.2:1b")
             btn_pull.configure(state="disabled")
             progress_bar.configure(mode="determinate")
             progress_bar.set(0)
@@ -473,7 +513,7 @@ class SimpleChatView(ctk.CTkFrame):
 
             def _worker():
                 def _cb(status_txt, pct):
-                    self.after(0, lambda s=status_txt, p=pct: [
+                    self._ui_queue.put(lambda s=status_txt, p=pct: [
                         lbl_progress.configure(text=f"📥 {model_name} — {s}"),
                         progress_bar.set(max(0.0, min(1.0, p)))
                     ])
@@ -488,7 +528,7 @@ class SimpleChatView(ctk.CTkFrame):
                         self.db.set_setting("ollama_model", model_name)
                     refresh_dialog_state()
 
-                self.after(0, _done)
+                self._ui_queue.put(_done)
 
             threading.Thread(target=_worker, daemon=True).start()
 
@@ -518,7 +558,7 @@ class SimpleChatView(ctk.CTkFrame):
 
         refresh_dialog_state()
 
-    def add_chat_bubble(self, text, is_user=False, return_label=False):
+    def add_chat_bubble(self, text, is_user=False, return_label=False, exact_context=None):
         curr = ThemeManager.get_current_theme()
         clean_text = _clean_display_text(text)
 
@@ -534,6 +574,8 @@ class SimpleChatView(ctk.CTkFrame):
 
         if is_user:
             prefix = "Tú: "
+        elif exact_context is not None:
+            prefix = "⚡ Controlito (Datos Exactos): "
         elif self._ollama_ready and self._active_model:
             prefix = f"🦙 Ollama ({self._active_model}): "
         else:
@@ -557,18 +599,40 @@ class SimpleChatView(ctk.CTkFrame):
         )
         lbl_text.pack(anchor="w", padx=14, pady=(0, 10))
 
-        if not return_label and not is_user and any(kw in clean_text.lower() for kw in ["cuadro comparativo", "modo data", "desglose"]):
-            if self.on_switch_to_data:
-                btn_action = ctk.CTkButton(
-                    bubble,
-                    text="📊 Ver panel completo en Modo Data",
+        if not return_label and not is_user:
+            btn_bar = ctk.CTkFrame(bubble, fg_color="transparent")
+            has_btns = False
+
+            if exact_context is not None and self._ollama_ready and self._active_model:
+                has_btns = True
+                orig_q, orig_facts = exact_context
+                ctk.CTkButton(
+                    btn_bar,
+                    text="🦙 Analizar con Ollama",
                     font=FONT_SMALL,
-                    height=28,
-                    fg_color=curr["bg_main"],
-                    hover_color=curr["border"],
-                    command=self.on_switch_to_data
-                )
-                btn_action.pack(anchor="w", padx=14, pady=(0, 10))
+                    height=26,
+                    fg_color=curr["primary"],
+                    hover_color=curr["primary_hover"],
+                    command=lambda q=orig_q, f=orig_facts: self._process_ollama_reply(
+                        f"Dame un análisis y recomendación breve sobre: {q}", verified_facts=f
+                    )
+                ).pack(side="left", padx=(0, 6))
+
+            if any(kw in clean_text.lower() for kw in ["cuadro comparativo", "modo data", "desglose"]):
+                if self.on_switch_to_data:
+                    has_btns = True
+                    ctk.CTkButton(
+                        btn_bar,
+                        text="📊 Ver panel completo en Modo Data",
+                        font=FONT_SMALL,
+                        height=26,
+                        fg_color=curr["bg_main"],
+                        hover_color=curr["border"],
+                        command=self.on_switch_to_data
+                    ).pack(side="left")
+
+            if has_btns:
+                btn_bar.pack(anchor="w", padx=14, pady=(0, 10))
 
         self.after(50, lambda: self.chat_scroll._parent_canvas.yview_moveto(1.0))
         if return_label:
